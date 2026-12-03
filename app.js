@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.6.2";
+const VERSION = "1.11.0";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -33,8 +33,43 @@ const LEGACY_CAT = { receita: "vendas", moradia: "aluguel", alimentacao: "outros
 DEFAULT_CATS.forEach((c) => { c.kind = c.kind || "despesa"; });
 let CATS = DEFAULT_CATS;
 const catLabel = (k) => (CATS.find((c) => c.key === k) || { label: "Sem categoria" }).label;
-const METHODS = { banco: "Banco", dinheiro: "Dinheiro", pix: "PIX", cartao: "Cartão" };
+const METHODS = { banco: "Banco", dinheiro: "Dinheiro", pix: "PIX", cheque: "Cheque", cartao: "Cartão" };
 const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+/* ---------- aviso de nova versão ---------- */
+const UPDATE_PREFIX = "finforme-";
+function verCmp(a, b) { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { const p = x[i] || 0, q = y[i] || 0; if (p !== q) return p > q ? 1 : -1; } return 0; }
+async function fetchRemoteVersion() {
+  const r = await fetch("./service-worker.js?_=" + Date.now(), { cache: "no-store" });
+  if (!r.ok) return null;
+  const m = (await r.text()).match(/CACHE\s*=\s*"[a-z]+-v([\d.]+)"/);
+  return m ? m[1] : null;
+}
+async function applyUpdate() {
+  try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((r) => r.update())); } catch (e) { /* segue */ }
+  try { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.startsWith(UPDATE_PREFIX)).map((k) => caches.delete(k))); } catch (e) { /* segue */ }
+  location.reload();
+}
+function startUpdateCheck(onNew) {
+  if (!/^https?:$/.test(location.protocol)) return () => {};
+  let last = 0;
+  const check = async () => {
+    if (Date.now() - last < 5 * 60 * 1000) return;
+    last = Date.now();
+    try {
+      const v = await fetchRemoteVersion();
+      let later = null; try { later = sessionStorage.getItem("mm-update-later"); } catch (e) { /* sem sessionStorage */ }
+      if (v && verCmp(v, VERSION) > 0 && later !== v) onNew(v);
+    } catch (e) { /* sem internet: ignora */ }
+  };
+  const t = setTimeout(check, 3000);
+  const onVis = () => { if (document.visibilityState === "visible") check(); };
+  document.addEventListener("visibilitychange", onVis);
+  const iv = setInterval(check, 30 * 60 * 1000);
+  window.__checkUpdate = () => { last = 0; return check(); };
+  return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVis); clearInterval(iv); };
+}
+
 const STORE = "finforme-data";
 const OLD_STORE = "meumes-clientes-data";
 
@@ -84,7 +119,7 @@ function installmentOf(p, mk) {
 }
 // Aplicações e resgates automáticos (ex.: BB Rende Fácil) são dinheiro que só muda de bolso:
 // não são receita nem despesa, então entram como "Transferência" e ficam fora de Recebido/Pago.
-const INTERNAL_RE = /rende\s*f[aá]cil|invest\s*f[aá]cil|aplica[cç][aã]o|aplic\.?\s*(fin|autom)|resgate|\bcdb\b|\brdb\b|poupan[cç]a\s*autom/i;
+const INTERNAL_RE = /rende\s*f[aá]cil|invest\s*f[aá]cil|aplica[cç][aã]o|aplic\.?\s*(fin|autom)|resgate|\bcdb\b|\brdb\b|\brdc\b|poupan[cç]a\s*autom/i;
 const isInternalMove = (desc) => INTERNAL_RE.test(norm(desc));
 function applyRules(desc, rules) {
   const d = norm(desc);
@@ -164,14 +199,15 @@ function TxModal({ data, state, methods, onSave, onDelete, onClose }) {
   const [f, setF] = useState({
     sign: data.value > 0 ? "in" : "out", value: data.value ? String(Math.abs(data.value)).replace(".", ",") : "",
     date: data.date || todayStr(), desc: data.desc || "", method: data.method || "banco", bankId: data.bankId || (state.banks[0] && state.banks[0].id) || "",
-    category: data.category || "", nf: data.nf || "", note: data.note || "", checked: !!data.checked,
+    category: data.category || "", chequeNo: data.chequeNo || "", nf: data.nf || "", note: data.note || "", checked: !!data.checked,
     status: data.status === "previsto" ? "previsto" : "feito", kind: data.kind || "avulsa",
   });
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-  const needsBank = f.method === "banco" || f.method === "pix";
+  const needsBank = f.method === "banco" || f.method === "pix" || f.method === "cheque";
   const isCard = f.method === "cartao";
   const isCash = f.method === "dinheiro";
-  const simple = isCard || isCash; // sem "A pagar/A receber" nem repetição
+  const isCheque = f.method === "cheque";
+  const simple = isCard || isCash || isCheque; // sem "A pagar/A receber" nem repetição
   const allowed = methods && methods.length ? methods : Object.keys(METHODS);
   const showForma = allowed.length > 1;
   const val = P.parseAmount(f.value || "0");
@@ -180,7 +216,7 @@ function TxModal({ data, state, methods, onSave, onDelete, onClose }) {
   const seg = (items, cur, on, color) => html`<div style=${{ display: "flex", gap: 8, marginBottom: 12 }}>${items.map(([k, label]) => html`<button key=${k} onClick=${() => on(k)} style=${{ flex: 1, minHeight: 44, borderRadius: 12, border: `1.5px solid ${cur === k ? "transparent" : C.borda}`, fontWeight: 600, fontSize: 14, cursor: "pointer", fontFamily: "inherit", background: cur === k ? (color ? color(k) : C.peach) : "transparent", color: cur === k ? "#fff" : C.text }}>${label}</button>`)}</div>`;
   const save = () => {
     const recurring = !simple && f.kind !== "avulsa";
-    const o = { ...data, id: data.id, date: f.date, desc: f.desc.trim(), value: inn ? Math.abs(val) : -Math.abs(val), method: f.method, bankId: needsBank ? f.bankId : "", category: f.category, nf: f.nf.trim(), note: f.note.trim(), checked: f.checked, source: data.source || "manual",
+    const o = { ...data, id: data.id, date: f.date, desc: f.desc.trim(), value: inn ? Math.abs(val) : -Math.abs(val), method: f.method, bankId: needsBank ? f.bankId : "", chequeNo: isCheque ? f.chequeNo.trim() : "", category: f.category, nf: f.nf.trim(), note: f.note.trim(), checked: f.checked, source: data.source || "manual",
       status: data.status === "previsto" && !simple ? "previsto" : "feito", kind: recurring ? f.kind : "", recId: recurring ? (data.recId || uid()) : "", dueDay: +f.date.slice(8, 10), est: false };
     if (!recurring && data.recId) o._endRec = data.recId;
     onSave(o);
@@ -197,6 +233,7 @@ function TxModal({ data, state, methods, onSave, onDelete, onClose }) {
       ${showForma && html`<div style=${{ flex: 1 }}><${Field} label="Forma"><select style=${inputStyle} value=${f.method} onChange=${(e) => set("method", e.target.value)}>${allowed.map((k) => html`<option key=${k} value=${k}>${METHODS[k]}</option>`)}</select><//></div>`}
       ${needsBank && html`<div style=${{ flex: 1 }}><${Field} label="Conta"><select style=${inputStyle} value=${f.bankId} onChange=${(e) => set("bankId", e.target.value)}><option value="">— escolher —</option>${state.banks.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}</select><//></div>`}
     </div>
+    ${isCheque && html`<${Field} label="Nº do cheque"><input style=${inputStyle} inputMode="numeric" value=${f.chequeNo} onInput=${(e) => set("chequeNo", e.target.value)} placeholder="Ex.: 000123" /><//>`}
     ${!simple && html`<div style=${{ fontSize: 13, fontWeight: 600, color: C.textSec, marginBottom: 5 }}>Tipo de conta</div>
       ${seg([["avulsa", "Única"], ["fixa", "Fixa"], ["variavel", "Variável"]], f.kind, (k) => set("kind", k))}
       ${f.kind !== "avulsa" && html`<div style=${{ fontSize: 12.5, color: C.textSec, marginTop: -4, marginBottom: 12 }}>${f.kind === "fixa" ? "Repete todo mês com o mesmo valor (ex.: aluguel, internet). No mês seguinte ela aparece em Vencimentos como \"A pagar\"." : "Repete todo mês, mas o valor muda (ex.: energia). No mês seguinte vem como estimada; você informa o valor real ao pagar."}</div>`}`}
@@ -221,7 +258,7 @@ function TxList({ list, state, onEdit, onToggle, onPay, emptyText, bankName }) {
   const [only, setOnly] = useState("");
   const shown = useMemo(() => {
     let l = list;
-    if (q.trim()) { const n = norm(q); l = l.filter((t) => norm(t.desc + " " + t.nf + " " + t.note + " " + catLabel(t.category)).includes(n)); }
+    if (q.trim()) { const n = norm(q); l = l.filter((t) => norm(t.desc + " " + t.nf + " " + t.note + " " + (t.chequeNo || "") + " " + catLabel(t.category)).includes(n)); }
     if (only === "semnota") l = l.filter((t) => !t.note && !t.nf);
     if (only === "naoconf") l = l.filter((t) => needsCheck(t) && !t.checked);
     return [...l].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -238,7 +275,7 @@ function TxList({ list, state, onEdit, onToggle, onPay, emptyText, bankName }) {
         <div onClick=${() => onEdit(t)} style=${{ flex: 1, minWidth: 0, cursor: "pointer" }}>
           <div style=${{ fontSize: 14.5, fontWeight: 600, overflowWrap: "anywhere" }}>${t.desc}</div>
           <div style=${{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>${!isDone(t) && html`<${Pill} tone=${dueInfo(t).tone}>${t.value >= 0 ? "A receber" : "A pagar"} · ${dueInfo(t).label}<//>`}${t.kind && html`<${Pill}>${t.kind === "fixa" ? "Fixa" : "Variável"}<//>`}</div>
-          <div style=${{ fontSize: 12.5, color: C.textSec, marginTop: 2 }}>${brDate(t.date)} · ${METHODS[t.method]}${bankName && t.bankId ? " · " + bankName(t.bankId) : ""}${t.category ? " · " + catLabel(t.category) : ""}</div>
+          <div style=${{ fontSize: 12.5, color: C.textSec, marginTop: 2 }}>${brDate(t.date)} · ${METHODS[t.method]}${t.chequeNo ? " nº " + t.chequeNo : ""}${bankName && t.bankId ? " · " + bankName(t.bankId) : ""}${t.category ? " · " + catLabel(t.category) : ""}</div>
           ${(t.nf || t.note) && html`<div style=${{ marginTop: 6, background: "#EAF1FD", borderRadius: 10, padding: "6px 10px", fontSize: 13, color: "#123A85", overflowWrap: "anywhere" }}>
             ${t.nf && html`<b>${t.nf}</b>`}${t.nf && t.note ? " — " : ""}${t.note}</div>`}
         </div>
@@ -247,6 +284,23 @@ function TxList({ list, state, onEdit, onToggle, onPay, emptyText, bankName }) {
           ${!isDone(t) && onPay ? html`<${Btn} ghost style=${{ minHeight: 34, padding: "4px 12px", fontSize: 13, marginTop: 4 }} onClick=${() => onPay(t)}>${t.value >= 0 ? "Receber" : "Pagar"}<//>` : html`<${IconBtn} onClick=${() => onEdit(t)} title="Anotar / editar"><${I.Pencil} size=${16} /><//>`}
         </div>
       </div>`)}
+  </div>`;
+}
+
+/* Resumo da leitura do PDF: banco/período detectados e conferência de saldo */
+function PdfCheck({ parsed }) {
+  const c = parsed.check, m = parsed.meta || {};
+  const brl = (cents) => fmt(Math.abs(cents) / 100);
+  const info = [m.bankName, m.account && ("conta " + m.account), m.start && m.end && (brDate(m.start) + " a " + brDate(m.end))].filter(Boolean).join(" · ");
+  let tone = "#EAF1FD", color = C.text, title = "", text = "";
+  if (c.status === "ok") { tone = "#E3F4EA"; color = "#1B6B3A"; title = "Saldo conferido ✓"; text = "Saldo inicial " + brl(c.opening) + " + lançamentos = saldo final " + brl(c.closing) + "."; }
+  else if (c.status === "ajustado") { tone = "#E3F4EA"; color = "#1B6B3A"; title = "Saldo conferido ✓ (sinal corrigido)"; text = c.flipped + " lançamento(s) tiveram o sinal ajustado automaticamente para o saldo fechar. Confira as linhas."; }
+  else if (c.status === "diferenca") { tone = "#FDECE9"; color = C.alerta; title = "Saldo NÃO fecha"; text = "Diferença de " + brl(c.delta) + " entre o extrato e os lançamentos lidos. Algum lançamento pode ter faltado ou estar com sinal trocado — confira antes de importar."; }
+  else { title = "Saldo não verificado"; text = "O PDF não trouxe saldo inicial e final comparáveis; confira os valores com atenção."; }
+  return html`<div style=${{ background: tone, borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10, color }}>
+    ${info && html`<div style=${{ fontSize: 12.5, opacity: 0.85, marginBottom: 2 }}>${info}</div>`}
+    <b>${title}</b><div style=${{ marginTop: 2 }}>${text}</div>
+    ${parsed.unreadable > 0 && html`<div style=${{ marginTop: 4 }}>${parsed.unreadable} linha(s) não puderam ser lidas e ficaram de fora.</div>`}
   </div>`;
 }
 
@@ -261,23 +315,29 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
   const [rows, setRows] = useState([]);
   const [bankId, setBankId] = useState((state.banks[0] && state.banks[0].id) || "");
   const [asCard, setAsCard] = useState(defaultMethod === "cartao");
+  const [needPw, setNeedPw] = useState(false);
+  const [pw, setPw] = useState("");
 
   const sameTx = (a, b) => (a.fitid && b.fitid && a.fitid === b.fitid && (a.bankId || "") === (b.bankId || "")) || (a.date === b.date && Math.abs(a.value - b.value) < 0.005 && norm(a.desc) === norm(b.desc));
 
-  async function run(f, yr) {
+  async function run(f, yr, pw) {
     setBusy(true); setErr("");
     try {
       let res;
       if (f.type === "pdf") {
         if (!window.pdfjsLib) throw new Error("Leitor de PDF não carregou. Verifique a conexão e recarregue.");
-        res = await P.parsePDF(f.buf.slice(0), pdfjsLib, yr);
+        res = await P.parsePDF(f.buf.slice(0), pdfjsLib, yr, pw);
       } else res = P.parseOFX(P.decodeBuffer(f.buf));
       if (!res.items.length) throw new Error(f.type === "pdf" ? "Não encontrei lançamentos neste PDF. Ele pode ser uma imagem escaneada ou ter um formato diferente. Se possível, use o OFX do banco." : "Nenhum lançamento encontrado neste arquivo.");
       setParsed(res);
       if (res.kind === "cartao") setAsCard(true);
       if (res.acctId) { const b = state.banks.find((b) => b.acctId && res.acctId.includes(b.acctId.replace(/\D/g, ""))); if (b) setBankId(b.id); }
       setStep("review");
-    } catch (e) { setErr(e.message || String(e)); setStep("pick"); }
+    } catch (e) {
+      if (e && e.name === "PasswordException") { setNeedPw(true); setErr(e.code === 2 ? "Senha incorreta. Tente de novo." : "Este PDF é protegido por senha. Digite a senha abaixo."); }
+      else { setNeedPw(false); setErr(e.message || String(e)); }
+      setStep("pick");
+    }
     setBusy(false);
   }
   // reconstrói as linhas de revisão quando muda destino / arquivo
@@ -285,8 +345,9 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
     if (!parsed) return;
     const used = new Set();
     setRows(parsed.items.map((it, i) => {
-      const method = asCard ? "cartao" : /pix/i.test(it.desc) ? "pix" : "banco";
-      const t = { ...it, method, bankId: asCard ? "" : bankId };
+      const isChq = !asCard && /cheque|dep[oó]sito bloqueado/i.test(it.desc);
+      const method = asCard ? "cartao" : isChq ? "cheque" : /pix/i.test(it.desc) ? "pix" : "banco";
+      const t = { ...it, method, bankId: asCard ? "" : bankId, chequeNo: isChq && /^\d{1,10}$/.test(it.doc || "") ? String(it.doc).replace(/^0+(?=\d)/, "") : "" };
       const dup = state.tx.some((x) => isDone(x) && sameTx(x, t));
       let match = null;
       if (!dup && !asCard) {
@@ -295,7 +356,7 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
           .sort((a, b) => Math.abs(dayDiff(a.date, it.date)) - Math.abs(dayDiff(b.date, it.date)))[0];
         if (c) { used.add(c.id); match = c; }
       }
-      return { ...t, _k: i, dup, match, sel: !dup, category: match ? match.category : applyRules(it.desc, state.rules) };
+      return { ...t, _k: i, dup, match, sel: !dup && !it.info, category: match ? match.category : applyRules(it.desc, state.rules) };
     }));
   }, [parsed, bankId, asCard]);
 
@@ -311,7 +372,7 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
   const sum = chosen.reduce((s, r) => s + r.value, 0);
   const confirm = () => {
     const settles = chosen.filter((r) => r.match).map((r) => ({ id: r.match.id, patch: { status: "feito", value: r.value, date: r.date, method: r.method, bankId: r.bankId, fitid: r.fitid, source: file.type, est: false } }));
-    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles);
+    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, chequeNo: r.chequeNo || "", bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles);
   };
   return html`<${Modal} title="Importar extrato" wide onClose=${onClose}>
     ${step === "pick" && html`<div>
@@ -323,6 +384,10 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
         <input type="file" accept=".ofx,.qfx,.pdf,application/pdf" onChange=${pick} style=${{ display: "none" }} />
       </label>
       ${err && html`<div style=${{ color: C.alerta, marginTop: 12, fontSize: 14 }}>${err}</div>`}
+      ${needPw && file && html`<div style=${{ marginTop: 10, display: "flex", gap: 8 }}>
+        <input type="password" autoComplete="off" placeholder="Senha do PDF" value=${pw} onInput=${(e) => setPw(e.target.value)} style=${{ ...inputStyle, flex: 1 }} />
+        <${Btn} onClick=${() => run(file, year, pw)}>Abrir<//>
+      </div>`}
     </div>`}
     ${step === "review" && html`<div>
       <div style=${{ fontSize: 13.5, color: C.textSec, marginBottom: 10 }}>${file.name} — ${rows.length} lançamentos encontrados${parsed.lineCount ? "" : ""}.</div>
@@ -331,13 +396,14 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
         <div style=${{ flex: "1 1 200px" }}><${Field} label="Destino"><select style=${inputStyle} value=${asCard ? "cartao" : "banco"} onChange=${(e) => setAsCard(e.target.value === "cartao")}><option value="banco">Conta bancária / PIX</option><option value="cartao">Fatura de cartão</option></select><//></div>
         ${!asCard && html`<div style=${{ flex: "1 1 200px" }}><${Field} label="Conta"><select style=${inputStyle} value=${bankId} onChange=${(e) => setBankId(e.target.value)}><option value="">— sem conta —</option>${state.banks.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}</select><//></div>`}
       </div>
+      ${file.type === "pdf" && parsed && parsed.check && html`<${PdfCheck} parsed=${parsed} />`}
       ${file.type === "pdf" && html`<div style=${{ background: "#EAF1FD", borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10 }}>Leitura de PDF é aproximada. Confira datas, valores e o sinal (entrada/saída). Linhas marcadas <b>?</b> tiveram o sinal presumido — toque em ⇅ para inverter.</div>`}
       <div style=${{ border: `1px solid ${C.borda}`, borderRadius: 14, background: C.card, maxHeight: "46vh", overflowY: "auto" }}>
         ${rows.map((r) => html`<div key=${r._k} style=${{ display: "flex", gap: 8, alignItems: "center", padding: "9px 10px", borderBottom: `1px solid ${C.borda}`, opacity: r.sel ? 1 : 0.5 }}>
           <input type="checkbox" checked=${r.sel} onChange=${() => tog(r._k)} style=${{ width: 20, height: 20, flexShrink: 0 }} />
           <div style=${{ flex: 1, minWidth: 0 }}>
             <div style=${{ fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>${r.desc}</div>
-            <div style=${{ fontSize: 12, color: C.textSec }}>${brDate(r.date)} · ${METHODS[r.method]}${r.dup ? " · já lançado" : ""}${r.match ? " · dá baixa em “" + r.match.desc + "”" : ""}${r.category ? " · " + catLabel(r.category) : ""}</div>
+            <div style=${{ fontSize: 12, color: C.textSec }}>${brDate(r.date)} · ${METHODS[r.method]}${r.dup ? " · já lançado" : ""}${r.info ? " · informativo (depósito bloqueado; entra quando liberado)" : ""}${r.chequeNo ? " · cheque nº " + r.chequeNo : ""}${r.match ? " · dá baixa em “" + r.match.desc + "”" : ""}${r.category ? " · " + catLabel(r.category) : ""}</div>
           </div>
           <div style=${{ fontWeight: 700, fontSize: 14, color: r.value >= 0 ? C.teal : C.text, whiteSpace: "nowrap" }}>${r.uncertain ? "? " : ""}${r.value >= 0 ? "+" : "−"} ${fmt(Math.abs(r.value))}</div>
           <${IconBtn} onClick=${() => flip(r._k)} title="Inverter entrada/saída"><${I.ArrowUpDown} size=${16} /><//>
@@ -420,8 +486,9 @@ function Simples({ s, monthKey, method, title, onEdit, onToggle, onPay, onAdd, o
   const inn = dn.filter((t) => t.value > 0 && !isTransfer(t)).reduce((a, t) => a + t.value, 0), out = dn.filter((t) => t.value < 0 && !isTransfer(t)).reduce((a, t) => a - t.value, 0);
   const toIn = list.filter((t) => !isDone(t) && t.value > 0).reduce((a, t) => a + t.value, 0), toOut = list.filter((t) => !isDone(t) && t.value < 0).reduce((a, t) => a - t.value, 0);
   return html`<div>
-    <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}><${Btn} onClick=${() => onAdd(method)}><${I.Plus} size=${18} /> ${method === "pix" ? "Novo PIX" : "Novo lançamento"}<//>
+    <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}><${Btn} onClick=${() => onAdd(method)}><${I.Plus} size=${18} /> ${method === "pix" ? "Novo PIX" : method === "cheque" ? "Novo cheque" : "Novo lançamento"}<//>
       ${method === "pix" && html`<${Btn} ghost onClick=${onImport}><${I.FileUp} size=${18} /> Importar extrato<//>`}</div>
+    ${method === "cheque" && html`<div style=${{ fontSize: 13.5, color: C.textSec, marginBottom: 12 }}>Cheques emitidos (Pago) ou recebidos (Recebido). Informe o nº do cheque e a conta; o valor entra no saldo da conta escolhida.</div>`}
     ${method === "pix" && html`<div style=${{ fontSize: 13.5, color: C.textSec, marginBottom: 12 }}>Ao importar um extrato, lançamentos com "PIX" na descrição aparecem aqui automaticamente.</div>`}
     <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 6 }}><${Stat} label=${"Recebido (" + title + ")"} value=${fmt(inn)} color=${C.teal} /><${Stat} label=${"Pago (" + title + ")"} value=${fmt(out)} />${toIn > 0 && html`<${Stat} label="A receber" value=${fmt(toIn)} color=${C.teal} />`}${toOut > 0 && html`<${Stat} label="A pagar" value=${fmt(toOut)} color=${C.peachDark} />`}</div>
     <${Card}><${TxList} list=${list} state=${s} onEdit=${onEdit} onToggle=${onToggle} onPay=${onPay} bankName=${bankName} emptyText=${"Nenhum lançamento em " + title + " neste mês."} /><//>
@@ -532,7 +599,7 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth }) {
   const [rule, setRule] = useState({ kw: "", category: "fornecedores" });
   const exportCsv = () => {
     const rows = [["Data", "Descrição", "Valor", "Forma", "Conta", "Categoria", "NF/Documento", "Observação", "Conferido", "Situação", "Tipo de conta"]];
-    [...s.tx].sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((t) => rows.push([brDate(t.date), t.desc, String(t.value).replace(".", ","), METHODS[t.method], (s.banks.find((b) => b.id === t.bankId) || {}).name || "", catLabel(t.category), t.nf, t.note, (!needsCheck(t) || t.checked) ? "Sim" : "Não", isDone(t) ? (t.value >= 0 ? "Recebido" : "Pago") : (t.value >= 0 ? "A receber" : "A pagar"), t.kind === "fixa" ? "Fixa" : t.kind === "variavel" ? "Variável" : "Única"]));
+    [...s.tx].sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((t) => rows.push([brDate(t.date), t.desc, String(t.value).replace(".", ","), METHODS[t.method] + (t.chequeNo ? " nº " + t.chequeNo : ""), (s.banks.find((b) => b.id === t.bankId) || {}).name || "", catLabel(t.category), t.nf, t.note, (!needsCheck(t) || t.checked) ? "Sim" : "Não", isDone(t) ? (t.value >= 0 ? "Recebido" : "Pago") : (t.value >= 0 ? "A receber" : "A pagar"), t.kind === "fixa" ? "Fixa" : t.kind === "variavel" ? "Variável" : "Única"]));
     download("lancamentos.csv", "﻿" + rows.map((r) => r.map((c) => `"${String(c || "").replace(/"/g, '""')}"`).join(";")).join("\r\n"), "text/csv;charset=utf-8");
   };
   const applyAll = () => { let n = 0; setS((p) => ({ ...p, tx: p.tx.map((t) => { if (t.category) return t; const c = applyRules(t.desc, p.rules); if (c) { n++; return { ...t, category: c }; } return t; }) })); setMsg("Regras aplicadas aos lançamentos sem categoria."); };
@@ -589,6 +656,8 @@ function App() {
   const [confirmBox, setConfirmBox] = useState(null);
 
   useEffect(() => { try { const v = localStorage.getItem(STORE) || localStorage.getItem(OLD_STORE); setS(v ? migrate(JSON.parse(v)) : initialState()); } catch { setS(initialState()); } }, []);
+  const [newVer, setNewVer] = useState(null);
+  useEffect(() => startUpdateCheck(setNewVer), []);
   useEffect(() => {
     if (!s) return;
     setS((p) => { let n = ensureRecurring(p, monthKey); n = ensureRecurring(n, nowKey()); n = ensureRecurring(n, shiftMonth(nowKey(), 1)); return n; });
@@ -605,7 +674,7 @@ function App() {
     return { in: inn, out, toIn, toOut };
   };
   const accounts = [
-    ...s.banks.map((b) => ({ id: b.id, name: b.name, balance: (b.initial || 0) + s.tx.filter((t) => isDone(t) && t.bankId === b.id && (t.method === "banco" || t.method === "pix")).reduce((a, t) => a + t.value, 0) })),
+    ...s.banks.map((b) => ({ id: b.id, name: b.name, balance: (b.initial || 0) + s.tx.filter((t) => isDone(t) && t.bankId === b.id && (t.method === "banco" || t.method === "pix" || t.method === "cheque")).reduce((a, t) => a + t.value, 0) })),
     { id: "_cash", name: "Dinheiro (caixa)", balance: (s.cashInitial || 0) + s.tx.filter((t) => isDone(t) && t.method === "dinheiro").reduce((a, t) => a + t.value, 0) },
   ];
   const monthTx = s.tx.filter((t) => isDone(t) && effMonth(t, s.card) === monthKey);
@@ -634,7 +703,7 @@ function App() {
   const restore = (json) => { try { const o = JSON.parse(json); if (!Array.isArray(o.tx) || !o.card) throw 0; setS(migrate(o)); return true; } catch { return false; } };
   const clearMonth = () => setConfirmBox({ text: `Apagar TODOS os lançamentos de ${monthLabel(monthKey)}? Não dá para desfazer.`, yes: () => { setS((p) => ({ ...p, tx: p.tx.filter((t) => effMonth(t, p.card) !== monthKey) })); setConfirmBox(null); } });
 
-  const TABS = [["visao", "Visão Geral", I.LayoutDashboard], ["banco", "Bancos", I.Landmark], ["dinheiro", "Dinheiro", I.Banknote], ["pix", "PIX", I.Pix], ["cartao", "Cartão", I.CreditCard], ["ajustes", "Ajustes", I.Settings]];
+  const TABS = [["visao", "Visão Geral", I.LayoutDashboard], ["banco", "Bancos", I.Landmark], ["dinheiro", "Dinheiro", I.Banknote], ["pix", "PIX", I.Pix], ["cheque", "Cheques", I.Cheque], ["cartao", "Cartão", I.CreditCard], ["ajustes", "Ajustes", I.Settings]];
   const common = { s, monthKey, onEdit: editTx, onToggle: toggle, onPay: pay, onAdd: addTx, bankName };
   return html`<div style=${{ background: C.bg, minHeight: "100vh", color: C.text, padding: "20px 14px 70px", boxSizing: "border-box" }}>
     <div style=${{ maxWidth: 860, margin: "0 auto" }}>
@@ -655,12 +724,18 @@ function App() {
       ${tab === "banco" && html`<${Bancos} ...${common} onImport=${() => openImport("banco")} setTab=${setTab} />`}
       ${tab === "dinheiro" && html`<${Simples} ...${common} method="dinheiro" title="dinheiro" />`}
       ${tab === "pix" && html`<${Simples} ...${common} method="pix" title="PIX" onImport=${() => openImport("banco")} />`}
+      ${tab === "cheque" && html`<${Simples} ...${common} method="cheque" title="cheques" />`}
       ${tab === "cartao" && html`<${CartaoTab} ...${common} setS=${setS} onImport=${() => openImport("cartao")} />`}
       ${tab === "ajustes" && html`<${Ajustes} s=${s} setS=${setS} monthKey=${monthKey} restore=${restore} clearMonth=${clearMonth} />`}
     </div>
-    ${modal && modal.tx && html`<${TxModal} data=${modal.tx} state=${s} methods=${{ dinheiro: ["dinheiro"], pix: ["pix"], cartao: ["cartao"], banco: ["banco", "pix"] }[tab]} onSave=${saveTx} onDelete=${delTx} onClose=${() => setModal(null)} />`}
+    ${modal && modal.tx && html`<${TxModal} data=${modal.tx} state=${s} methods=${{ dinheiro: ["dinheiro"], pix: ["pix"], cheque: ["cheque"], cartao: ["cartao"], banco: ["banco", "pix"] }[tab]} onSave=${saveTx} onDelete=${delTx} onClose=${() => setModal(null)} />`}
     ${modal && modal.imp && html`<${ImportModal} state=${s} monthKey=${monthKey} defaultMethod=${modal.imp} onClose=${() => setModal(null)}
       onImport=${(list, settles) => { setS((p) => ({ ...p, tx: [...p.tx.map((t) => { const st = (settles || []).find((x) => x.id === t.id); return st ? { ...t, ...st.patch } : t; }), ...list] })); const d = [...list, ...(settles || []).map((x) => x.patch)].map((x) => x.date).sort()[0]; if (d) setMonthKey(d.slice(0, 7)); setModal(null); }} />`}
+    ${newVer && html`<div role="status" style=${{ position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 300, maxWidth: 520, margin: "0 auto", background: "#0A2A6B", color: "#fff", borderRadius: 16, padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 8px 30px rgba(10,42,107,0.35)" }}>
+      <div style=${{ flex: 1, fontSize: 14, lineHeight: 1.35 }}><b>Nova versão disponível</b><div style=${{ opacity: 0.85, fontSize: 12.5 }}>Você usa a v${VERSION}; a v${newVer} já está no ar.</div></div>
+      <button onClick=${() => { try { sessionStorage.setItem("mm-update-later", newVer); } catch (e) {} setNewVer(null); }} style=${{ background: "transparent", color: "#fff", border: "1.5px solid rgba(255,255,255,0.5)", borderRadius: 12, padding: "9px 12px", fontWeight: 600, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Depois</button>
+      <button onClick=${applyUpdate} style=${{ background: "#fff", color: "#0A2A6B", border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Atualizar</button>
+    </div>`}
     ${confirmBox && html`<${Modal} title="Confirmar" onClose=${() => setConfirmBox(null)}><p style=${{ marginTop: 0 }}>${confirmBox.text}</p><div style=${{ display: "flex", gap: 10 }}><${Btn} full onClick=${confirmBox.yes} style=${{ background: C.alerta, color: "#fff" }}>Apagar<//><${Btn} ghost onClick=${() => setConfirmBox(null)}>Cancelar<//></div><//>`}
   </div>`;
 }

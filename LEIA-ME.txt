@@ -1,4 +1,4 @@
-﻿FINFORME v1.6.2 - Suas finanças. Simples assim.
+﻿FINFORME v1.11.0 - Suas finanças. Simples assim.
 
 COMO COLOCAR NO AR (grátis):
 1) Descompacte este .zip.
@@ -8,6 +8,7 @@ COMO COLOCAR NO AR (grátis):
 
 COMO USAR:
 - Ajustes > Contas bancárias: cadastre os bancos do cliente e o saldo inicial.
+- Cheques: registre cheques emitidos (Pago) ou recebidos (Recebido) com o nº do cheque e a conta.
 - Bancos / PIX / Cartão > Importar extrato: escolha um arquivo OFX (recomendado) ou PDF,
   confira a lista e confirme. Lançamentos já importados são detectados e ignorados.
 - Toque em qualquer lançamento para anotar a Nota Fiscal e observações.
@@ -19,8 +20,9 @@ COMO USAR:
 - Ao importar um extrato, lançamentos agendados com valor e data parecidos recebem baixa automática.
 - Ajustes > Backup: baixe o backup com frequência. Os dados ficam só neste aparelho/navegador.
 
-OBSERVAÇÃO SOBRE PDF: a leitura é aproximada (depende do layout do banco). Sempre confira
-datas, valores e sinal (entrada/saída) na tela de revisão. PDF escaneado (imagem) não é lido.
+OBSERVAÇÃO SOBRE PDF: a leitura depende do layout do banco. A tela de revisão mostra se o saldo do
+extrato fecha com os lançamentos lidos; mesmo assim, confira datas, valores e sinal (entrada/saída). PDF protegido por senha: o app pede a senha. PDF escaneado (imagem) ainda não é lido: use o OFX.
+
 
 
 

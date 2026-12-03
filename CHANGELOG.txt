@@ -1,5 +1,47 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.11.0
+- OFX do Sicoob (modelos "unix" e "money" do internet banking): os dois são lidos (quebra de linha LF ou CRLF, datas com
+  fuso "[-3:BRT]", acentos Windows-1252).
+- "RDC" / "RDC AUTOMÁTICO" (aplicação e resgate automáticos) entram como Transferência e ficam fora de Recebido/Pago.
+- "Depósito de cheque bloqueado" (tipo OTHER) vem desmarcado e marcado como informativo: o valor só entra no saldo na
+  "Liberação de depósito bloqueado". No OFX de exemplo, o saldo dos lançamentos selecionados fecha em R$ 0,00.
+- Lançamentos com "cheque" ou "depósito bloqueado" na descrição vão para a aba Cheques, com o nº do cheque (do OFX).
+v1.10.0
+- Nova aba "Cheques", no mesmo padrão de Dinheiro e PIX: botão "Novo cheque", Pago (saída) / Recebido (entrada),
+  totais Recebido/Pago do mês, busca e anotações (nota fiscal e observação).
+- Cada cheque tem Nº do cheque e Conta; o valor entra no saldo da conta escolhida (Visão Geral > Saldos atuais).
+- O nº do cheque aparece na lista, na busca e na exportação.
+v1.9.0
+- Leitor de PDF ampliado e validado com 14 extratos reais (Sicoob, Sicredi, Banco do Brasil, Cresol, Unicred, Santander,
+  Acentra, C6 Bank e BTG Pactual): em 13 deles o saldo inicial + lançamentos = saldo final fechou (o 14º, do Itaú, é imagem).
+- Extratos com coluna "Saldo": o sinal de cada lançamento (entrada/saída) é deduzido da variação do saldo, e o saldo
+  inicial/final é deduzido da própria tabela quando o PDF não traz.
+- Reconhece valores no formato "R$ 1.234,56" e "-R$ 1.234,56"; bancos que só marcam as saídas com "-" (C6, Santander).
+- Descrição que vem em linhas separadas (acima/abaixo da linha do valor) e linhas "data hora nome" passam a ser
+  anexadas ao lançamento certo. Lançamentos futuros e lançamentos fora do período não são importados.
+- Novos reconhecimentos de banco: BTG Pactual, C6 Bank, Unicred. Período lido também de "dd/mm/aaaa a dd/mm/aaaa".
+- PDF protegido por senha: o app pede a senha ao escolher o arquivo.
+- Banco do Brasil: o layout novo do internet banking (valores com C/D) agora é lido; o layout antigo (+)/(-) continua.
+- Pendente: OCR para PDF escaneado (ex.: Itaú em imagem).
+v1.8.0
+- Novo leitor de PDF por coordenadas (portado da ferramenta "Conversor PDF para OFX"): reconhece o banco (Sicoob, Sicredi,
+  BB, Caixa, Itaú, Bradesco, Santander, Unicred, Cresol, Mercado Pago, Acentra), agência/conta, titular e período do extrato.
+- Conferência de saldo na tela de revisão: saldo inicial + lançamentos = saldo final. Mostra "Saldo conferido",
+  "Saldo NÃO fecha" (com a diferença) ou "Saldo não verificado".
+- Quando o sinal (entrada/saída) de alguma linha estava presumido, o saldo corrige sozinho se existir uma única
+  combinação que fecha a conta.
+- Leitores específicos: Banco do Brasil e Cresol (extrato consolidado e extrato por dia). Ignora saldos, totais, limites e
+  lançamentos futuros; mantém a data do dia entre páginas; junta descrições que quebram em mais de uma linha.
+- Se o novo leitor não achar nada, o leitor antigo continua como reserva. PDF escaneado (imagem) agora é avisado.
+- Pendentes (próximas versões): leitores C6 Bank e BTG PJ, e OCR para PDF escaneado.
+v1.7.0
+- Aviso de nova versão: ao abrir o app (e a cada 30 minutos, ou ao voltar para ele), confere se há versão mais nova
+  publicada e mostra a faixa "Nova versão disponível" com os botões "Atualizar" e "Depois".
+  "Atualizar" limpa o cache do app e recarrega com a versão nova; "Depois" esconde o aviso nesta sessão.
+- O service worker agora revalida os arquivos a cada abertura (cache: no-cache), então a versão publicada chega sem
+  esperar o cache do GitHub, e a instalação não falha se algum arquivo estiver ausente.
+- O aviso só funciona no app publicado (https); abrindo arquivo local ele não aparece.
 v1.6.2
 - Ajustes > Restaurar backup: o botão "Escolher arquivo" do navegador (aspecto antigo) foi trocado por um botão
   no mesmo estilo dos demais (contorno azul, ícone de upload) com o nome do arquivo escolhido ao lado.
@@ -50,6 +92,7 @@ v1.0.0
   e baixa automática ao importar extrato.
 - Abas: Visão Geral, Bancos, Dinheiro, PIX, Cartão, Planejamento, Ajustes.
 - Importação de extratos OFX e PDF, anotações de NF e observação por lançamento.
+
 
 
 

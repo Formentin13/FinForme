@@ -52,7 +52,11 @@
       if (isNaN(value)) continue;
       const name = decodeEnt(tag(blk, "NAME")), memo = decodeEnt(tag(blk, "MEMO"));
       const desc = [name, memo && memo !== name ? memo : ""].filter(Boolean).join(" - ") || tag(blk, "TRNTYPE") || "Lançamento";
+      const type = tag(blk, "TRNTYPE").toUpperCase();
       items.push({
+        type,
+        // depósito de cheque BLOQUEADO (tipo OTHER): só informa; o valor entra no saldo na "liberação do depósito"
+        info: type === "OTHER" && /bloq/i.test(memo + " " + name),
         date: `${dt.slice(0, 4)}-${dt.slice(4, 6)}-${dt.slice(6, 8)}`,
         desc: desc.replace(/\s+/g, " "),
         value,
@@ -126,9 +130,18 @@
     return items;
   }
 
-  async function parsePDF(buf, pdfjsLib, defaultYear) {
+  async function parsePDF(buf, pdfjsLib, defaultYear, password) {
+    // 1) motor por coordenadas (engine.js) com conferência de saldo
+    if (root.MMEngine) {
+      try {
+        const r = await root.MMEngine.parsePdfEngine(buf.slice(0), pdfjsLib, defaultYear, password);
+        if (r.items.length) return r;
+        if (r.scanned) { const e = new Error("Este PDF parece ser uma imagem escaneada (sem texto). Use o OFX do banco ou um PDF baixado direto do internet banking."); e.scanned = true; throw e; }
+      } catch (e) { if (e.scanned || e.name === "PasswordException") throw e; /* falha do motor novo: usa o leitor antigo */ }
+    }
+    // 2) leitor antigo (reserva)
     // isEvalSupported:false = mitigação oficial da CVE-2024-4367 (PDF malicioso executando JavaScript)
-    const doc = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false, enableXfa: false }).promise;
+    const doc = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false, enableXfa: false, password: password || undefined }).promise;
     const lines = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
@@ -136,7 +149,7 @@
       lines.push(...itemsToLines(tc.items));
     }
     const items = parsePdfLines(lines, defaultYear);
-    return { kind: "banco", items, lineCount: lines.length };
+    return { kind: "banco", items, lineCount: lines.length, legacy: true };
   }
 
   root.MMParsers = { parseAmount, parseOFX, parsePDF, parsePdfLines, decodeBuffer };
