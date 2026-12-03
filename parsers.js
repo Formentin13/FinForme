@@ -40,7 +40,10 @@
     };
     const decodeEnt = (s) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
     const isCard = /<CCSTMTRS|<CREDITCARDMSGSRSV1/i.test(text);
-    const bankId = tag(text, "BANKID"), acctId = tag(text, "ACCTID"), org = tag(text, "ORG");
+    const bankId = tag(text, "BANKID") || tag(text, "FID"), acctId = tag(text, "ACCTID"), org = tag(text, "ORG"), branchId = tag(text, "BRANCHID");
+    const lb = /<LEDGERBAL>([\s\S]*?)(?:<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>|$)/i.exec(text);
+    let ledger = null;
+    if (lb) { const a = tag(lb[1], "BALAMT"), dt = tag(lb[1], "DTASOF"); const v = a ? parseFloat(a.replace(",", ".")) : NaN; if (!isNaN(v)) ledger = { amount: v, date: dt ? `${dt.slice(0, 4)}-${dt.slice(4, 6)}-${dt.slice(6, 8)}` : "" }; }
     const blocks = text.split(/<STMTTRN>/i).slice(1);
     const items = [];
     for (const raw of blocks) {
@@ -64,7 +67,7 @@
         doc: tag(blk, "CHECKNUM") || tag(blk, "REFNUM"),
       });
     }
-    return { kind: isCard ? "cartao" : "banco", bankId, acctId, org, items };
+    return { kind: isCard ? "cartao" : "banco", bankId, acctId, branchId, org, ledger, items };
   }
 
   /* ----------------------------- PDF ----------------------------- */

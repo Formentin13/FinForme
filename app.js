@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -287,6 +287,26 @@ function TxList({ list, state, onEdit, onToggle, onPay, emptyText, bankName }) {
   </div>`;
 }
 
+/* Dados da conta lidos do arquivo (OFX ou PDF): banco, agência, conta e saldo inicial sugerido */
+const digits = (x) => String(x || "").replace(/\D/g, "").replace(/^0+/, "");
+function acctInfo(res, type) {
+  const names = (window.MMEngine && MMEngine.BANKS) || {};
+  let code = "", branch = "", number = "", name = "", opening = null;
+  if (type === "pdf") {
+    const m = res.meta || {};
+    code = m.bank || ""; branch = m.branch || ""; number = m.account || ""; name = m.bankName || "";
+    if (res.check && res.check.opening != null) opening = res.check.opening / 100;
+  } else {
+    code = res.bankId || ""; branch = res.branchId || ""; number = res.acctId || ""; name = names[code] || res.org || "";
+    if (res.ledger && res.items.length) {
+      const last = res.items.reduce((a, i) => (i.date > a ? i.date : a), "");
+      if (res.ledger.date >= last) opening = Math.round((res.ledger.amount - res.items.filter((i) => !i.info).reduce((a, i) => a + i.value, 0)) * 100) / 100;
+    }
+  }
+  if (!number && !name) return null;
+  return { code, branch, number, name: [name, number].filter(Boolean).join(" · ") || "Conta importada", opening };
+}
+
 /* Resumo da leitura do PDF: banco/período detectados e conferência de saldo */
 function PdfCheck({ parsed }) {
   const c = parsed.check, m = parsed.meta || {};
@@ -316,6 +336,8 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
   const [bankId, setBankId] = useState((state.banks[0] && state.banks[0].id) || "");
   const [asCard, setAsCard] = useState(defaultMethod === "cartao");
   const [needPw, setNeedPw] = useState(false);
+  const [newId] = useState(uid);
+  const [nb, setNb] = useState(null); // conta nova sugerida pelo arquivo
   const [pw, setPw] = useState("");
 
   const sameTx = (a, b) => (a.fitid && b.fitid && a.fitid === b.fitid && (a.bankId || "") === (b.bankId || "")) || (a.date === b.date && Math.abs(a.value - b.value) < 0.005 && norm(a.desc) === norm(b.desc));
@@ -331,7 +353,13 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
       if (!res.items.length) throw new Error(f.type === "pdf" ? "Não encontrei lançamentos neste PDF. Ele pode ser uma imagem escaneada ou ter um formato diferente. Se possível, use o OFX do banco." : "Nenhum lançamento encontrado neste arquivo.");
       setParsed(res);
       if (res.kind === "cartao") setAsCard(true);
-      if (res.acctId) { const b = state.banks.find((b) => b.acctId && res.acctId.includes(b.acctId.replace(/\D/g, ""))); if (b) setBankId(b.id); }
+      const info = acctInfo(res, f.type);
+      setNb(null);
+      if (info) {
+        const b = state.banks.find((b) => digits(b.acctId) && digits(info.number) && (digits(b.acctId) === digits(info.number) || digits(info.number).endsWith(digits(b.acctId)) || digits(b.acctId).endsWith(digits(info.number))));
+        if (b) setBankId(b.id);
+        else if (info.number) { setNb({ name: info.name, branch: info.branch, acctId: info.number, code: info.code, initial: info.opening != null ? String(info.opening).replace(".", ",") : "" }); setBankId(newId); }
+      }
       setStep("review");
     } catch (e) {
       if (e && e.name === "PasswordException") { setNeedPw(true); setErr(e.code === 2 ? "Senha incorreta. Tente de novo." : "Este PDF é protegido por senha. Digite a senha abaixo."); }
@@ -372,7 +400,8 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
   const sum = chosen.reduce((s, r) => s + r.value, 0);
   const confirm = () => {
     const settles = chosen.filter((r) => r.match).map((r) => ({ id: r.match.id, patch: { status: "feito", value: r.value, date: r.date, method: r.method, bankId: r.bankId, fitid: r.fitid, source: file.type, est: false } }));
-    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, chequeNo: r.chequeNo || "", bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles);
+    const newBank = bankId === newId && nb && !asCard ? { id: newId, name: nb.name.trim() || "Conta importada", acctId: nb.acctId.trim(), branch: nb.branch.trim(), bankCode: nb.code || "", initial: P.parseAmount(nb.initial || "0") || 0 } : null;
+    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, chequeNo: r.chequeNo || "", bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles, newBank);
   };
   return html`<${Modal} title="Importar extrato" wide onClose=${onClose}>
     ${step === "pick" && html`<div>
@@ -394,8 +423,18 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
       ${rows.some((r) => r.category === "transferencia") && html`<div style=${{ background: "#EAF1FD", borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10 }}>${rows.filter((r) => r.category === "transferencia").length} lançamento(s) de aplicação/resgate (ex.: Rende Fácil) foram marcados como <b>Transferência</b> e <b>não entram em Recebido/Pago</b>. Você pode mudar a categoria depois.</div>`}
       <div style=${{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <div style=${{ flex: "1 1 200px" }}><${Field} label="Destino"><select style=${inputStyle} value=${asCard ? "cartao" : "banco"} onChange=${(e) => setAsCard(e.target.value === "cartao")}><option value="banco">Conta bancária / PIX</option><option value="cartao">Fatura de cartão</option></select><//></div>
-        ${!asCard && html`<div style=${{ flex: "1 1 200px" }}><${Field} label="Conta"><select style=${inputStyle} value=${bankId} onChange=${(e) => setBankId(e.target.value)}><option value="">— sem conta —</option>${state.banks.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}</select><//></div>`}
+        ${!asCard && html`<div style=${{ flex: "1 1 200px" }}><${Field} label="Conta"><select style=${inputStyle} value=${bankId} onChange=${(e) => setBankId(e.target.value)}><option value="">— sem conta —</option>${nb && html`<option value=${newId}>+ Nova conta: ${nb.name}</option>`}${state.banks.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}</select><//></div>`}
       </div>
+      ${!asCard && nb && bankId === newId && html`<div style=${{ background: "#EAF1FD", border: "1px solid #CFE0FB", borderRadius: 14, padding: "12px 12px 2px", marginBottom: 12 }}>
+        <div style=${{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>Esta conta ainda não existe — será criada ao importar</div>
+        <${Field} label="Nome (banco / conta)"><input style=${inputStyle} value=${nb.name} onInput=${(e) => setNb({ ...nb, name: e.target.value })} /><//>
+        <div style=${{ display: "flex", gap: 10 }}>
+          <div style=${{ flex: 1 }}><${Field} label="Agência"><input style=${inputStyle} value=${nb.branch} onInput=${(e) => setNb({ ...nb, branch: e.target.value })} /><//></div>
+          <div style=${{ flex: 1 }}><${Field} label="Nº da conta"><input style=${inputStyle} value=${nb.acctId} onInput=${(e) => setNb({ ...nb, acctId: e.target.value })} /><//></div>
+        </div>
+        <${Field} label="Saldo inicial (R$)"><input style=${inputStyle} inputMode="decimal" value=${nb.initial} onInput=${(e) => setNb({ ...nb, initial: e.target.value })} placeholder="0,00" /><//>
+        <div style=${{ fontSize: 12.5, color: C.textSec, marginBottom: 10 }}>${nb.initial !== "" ? "Saldo inicial sugerido pelo próprio extrato (saldo antes do primeiro lançamento). Confira." : "Informe o saldo antes do primeiro lançamento, se souber."}</div>
+      </div>`}
       ${file.type === "pdf" && parsed && parsed.check && html`<${PdfCheck} parsed=${parsed} />`}
       ${file.type === "pdf" && html`<div style=${{ background: "#EAF1FD", borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10 }}>Leitura de PDF é aproximada. Confira datas, valores e o sinal (entrada/saída). Linhas marcadas <b>?</b> tiveram o sinal presumido — toque em ⇅ para inverter.</div>`}
       <div style=${{ border: `1px solid ${C.borda}`, borderRadius: 14, background: C.card, maxHeight: "46vh", overflowY: "auto" }}>
@@ -637,13 +676,14 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth }) {
   </div>`;
 }
 function BankModal({ data, onSave, onDelete, onClose }) {
-  const [f, setF] = useState({ name: data.name || "", acctId: data.acctId || "", initial: data.initial ? String(data.initial).replace(".", ",") : "" });
+  const [f, setF] = useState({ name: data.name || "", acctId: data.acctId || "", branch: data.branch || "", initial: data.initial ? String(data.initial).replace(".", ",") : "" });
   return html`<${Modal} title="Conta bancária" onClose=${onClose}>
     <${Field} label="Nome (banco / conta)"><input style=${inputStyle} value=${f.name} onInput=${(e) => setF({ ...f, name: e.target.value })} placeholder="Ex.: Itaú Conta Corrente" /><//>
+    <${Field} label="Agência (opcional)"><input style=${inputStyle} value=${f.branch} onInput=${(e) => setF({ ...f, branch: e.target.value })} /><//>
     <${Field} label="Nº da conta (opcional, ajuda a reconhecer o OFX)"><input style=${inputStyle} value=${f.acctId} onInput=${(e) => setF({ ...f, acctId: e.target.value })} /><//>
     <${Field} label="Saldo inicial (R$)"><input style=${inputStyle} inputMode="decimal" value=${f.initial} onInput=${(e) => setF({ ...f, initial: e.target.value })} /><//>
     <div style=${{ fontSize: 12.5, color: C.textSec, marginBottom: 12 }}>O saldo atual = saldo inicial + todos os lançamentos vinculados à conta.</div>
-    <div style=${{ display: "flex", gap: 10 }}><${Btn} full disabled=${!f.name.trim()} onClick=${() => onSave({ ...data, name: f.name.trim(), acctId: f.acctId.trim(), initial: P.parseAmount(f.initial || "0") || 0 })}>Salvar<//>
+    <div style=${{ display: "flex", gap: 10 }}><${Btn} full disabled=${!f.name.trim()} onClick=${() => onSave({ ...data, name: f.name.trim(), acctId: f.acctId.trim(), branch: f.branch.trim(), initial: P.parseAmount(f.initial || "0") || 0 })}>Salvar<//>
     ${data.id && html`<${Btn} ghost onClick=${() => onDelete(data.id)} style=${{ color: C.alerta, borderColor: C.alerta }}><${I.Trash2} size=${17} /><//>`}</div><//>`;
 }
 
@@ -730,7 +770,7 @@ function App() {
     </div>
     ${modal && modal.tx && html`<${TxModal} data=${modal.tx} state=${s} methods=${{ dinheiro: ["dinheiro"], pix: ["pix"], cheque: ["cheque"], cartao: ["cartao"], banco: ["banco", "pix"] }[tab]} onSave=${saveTx} onDelete=${delTx} onClose=${() => setModal(null)} />`}
     ${modal && modal.imp && html`<${ImportModal} state=${s} monthKey=${monthKey} defaultMethod=${modal.imp} onClose=${() => setModal(null)}
-      onImport=${(list, settles) => { setS((p) => ({ ...p, tx: [...p.tx.map((t) => { const st = (settles || []).find((x) => x.id === t.id); return st ? { ...t, ...st.patch } : t; }), ...list] })); const d = [...list, ...(settles || []).map((x) => x.patch)].map((x) => x.date).sort()[0]; if (d) setMonthKey(d.slice(0, 7)); setModal(null); }} />`}
+      onImport=${(list, settles, newBank) => { setS((p) => ({ ...p, banks: newBank ? [...p.banks, newBank] : p.banks, tx: [...p.tx.map((t) => { const st = (settles || []).find((x) => x.id === t.id); return st ? { ...t, ...st.patch } : t; }), ...list] })); const d = [...list, ...(settles || []).map((x) => x.patch)].map((x) => x.date).sort()[0]; if (d) setMonthKey(d.slice(0, 7)); setModal(null); }} />`}
     ${newVer && html`<div role="status" style=${{ position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 300, maxWidth: 520, margin: "0 auto", background: "#0A2A6B", color: "#fff", borderRadius: 16, padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 8px 30px rgba(10,42,107,0.35)" }}>
       <div style=${{ flex: 1, fontSize: 14, lineHeight: 1.35 }}><b>Nova versão disponível</b><div style=${{ opacity: 0.85, fontSize: 12.5 }}>Você usa a v${VERSION}; a v${newVer} já está no ar.</div></div>
       <button onClick=${() => { try { sessionStorage.setItem("mm-update-later", newVer); } catch (e) {} setNewVer(null); }} style=${{ background: "transparent", color: "#fff", border: "1.5px solid rgba(255,255,255,0.5)", borderRadius: 12, padding: "9px 12px", fontWeight: 600, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Depois</button>

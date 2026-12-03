@@ -1,5 +1,11 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.12.0
+- Ao importar um extrato (OFX ou PDF) de uma conta que ainda não existe, o app lê banco, agência e nº da conta do arquivo
+  e oferece criar a conta: já vem preenchida (Nome, Agência, Nº da conta e Saldo inicial) e você confere antes de importar.
+- Saldo inicial sugerido pelo próprio extrato: no OFX = saldo final informado menos os lançamentos; no PDF = saldo anterior.
+- Se o nº da conta já existe no cadastro (mesmo com traços/zeros diferentes), o app escolhe essa conta sozinho.
+- Cadastro de conta (Ajustes) ganhou o campo Agência.
 v1.11.0
 - OFX do Sicoob (modelos "unix" e "money" do internet banking): os dois são lidos (quebra de linha LF ou CRLF, datas com
   fuso "[-3:BRT]", acentos Windows-1252).
