@@ -43,7 +43,7 @@
     const bankId = tag(text, "BANKID") || tag(text, "FID"), acctId = tag(text, "ACCTID"), org = tag(text, "ORG"), branchId = tag(text, "BRANCHID");
     const lb = /<LEDGERBAL>([\s\S]*?)(?:<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>|$)/i.exec(text);
     let ledger = null;
-    if (lb) { const a = tag(lb[1], "BALAMT"), dt = tag(lb[1], "DTASOF"); const v = a ? parseFloat(a.replace(",", ".")) : NaN; if (!isNaN(v)) ledger = { amount: v, date: dt ? `${dt.slice(0, 4)}-${dt.slice(4, 6)}-${dt.slice(6, 8)}` : "" }; }
+    if (lb) { const a = tag(lb[1], "BALAMT"), dt = tag(lb[1], "DTASOF"); const v = a ? (a.includes(",") ? parseAmount(a) : parseFloat(a)) : NaN; if (!isNaN(v)) ledger = { amount: v, date: dt ? `${dt.slice(0, 4)}-${dt.slice(4, 6)}-${dt.slice(6, 8)}` : "" }; }
     const blocks = text.split(/<STMTTRN>/i).slice(1);
     const items = [];
     for (const raw of blocks) {

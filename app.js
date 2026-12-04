@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.15.0";
+const VERSION = "1.15.2";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -371,6 +371,10 @@ function acctInfo(res, type) {
     if (res.check && res.check.opening != null) opening = res.check.opening / 100;
   } else {
     code = res.bankId || ""; branch = res.branchId || ""; number = res.acctId || ""; name = names[code] || res.org || "";
+    // Acentra/Ailos (085): o ACCTID vem como agência (4 dígitos) + conta (8 dígitos) colados
+    if (code === "085" && !branch && /^\d{12}$/.test(number)) { branch = number.slice(0, 4); number = number.slice(4); }
+    // Santander (033): ACCTID = agência (4 dígitos) + conta (9 dígitos, com o dígito verificador)
+    if (code === "033" && !branch && /^\d{13}$/.test(number)) { branch = number.slice(0, 4); number = number.slice(4); }
     if (res.ledger && res.items.length) {
       const last = res.items.reduce((a, i) => (i.date > a ? i.date : a), "");
       if (res.ledger.date >= last) opening = Math.round((res.ledger.amount - res.items.filter((i) => !i.info).reduce((a, i) => a + i.value, 0)) * 100) / 100;

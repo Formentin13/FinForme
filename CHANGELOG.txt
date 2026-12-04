@@ -1,5 +1,12 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.15.2
+- OFX do Santander (banco 033): o arquivo traz agência e conta coladas (ex.: 3339130050140). O app separa em Agência 3339
+  e Conta 130050140 e sugere o saldo inicial pelo extrato (confere com o PDF).
+v1.15.1
+- OFX da Acentra (banco 085): o arquivo traz agência e conta coladas em um só número (ex.: 010417147522). O app agora separa
+  em Agência 0104 e Conta 17147522 ao criar a conta, e reconhece a conta já cadastrada (inclusive a criada por PDF).
+- Saldo final do OFX com vírgula e ponto de milhar (ex.: 1.234,50) passa a ser lido corretamente na sugestão de saldo inicial.
 v1.15.0
 - Arrastar e soltar: dá para soltar um OFX ou PDF em qualquer lugar da janela do FinForme (inclusive no app instalado no
   computador) e a importação abre sozinha. Dentro da importação a área também aceita soltar o arquivo.
