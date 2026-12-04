@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.12.0";
+const VERSION = "1.13.0";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -284,6 +284,73 @@ function TxList({ list, state, onEdit, onToggle, onPay, emptyText, bankName }) {
           ${!isDone(t) && onPay ? html`<${Btn} ghost style=${{ minHeight: 34, padding: "4px 12px", fontSize: 13, marginTop: 4 }} onClick=${() => onPay(t)}>${t.value >= 0 ? "Receber" : "Pagar"}<//>` : html`<${IconBtn} onClick=${() => onEdit(t)} title="Anotar / editar"><${I.Pencil} size=${16} /><//>`}
         </div>
       </div>`)}
+  </div>`;
+}
+
+/* ------------------------------ Instalar o app (celular / computador) ------------------------------ */
+const isStandalone = () => { try { return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone; } catch (e) { return false; } };
+const isHttp = () => /^https?:$/.test(location.protocol);
+
+function InstallDiag() {
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    const r = [], add = (ok, label, hint) => r.push({ ok, label, hint });
+    add(location.protocol === "https:", "Endereço seguro (https)", "O Chrome só instala sites https.");
+    let man = null, base = location.href;
+    try {
+      const l = document.querySelector('link[rel="manifest"]');
+      if (!l) throw new Error("sem link");
+      base = l.href;
+      man = await (await fetch(base, { cache: "no-store" })).json();
+      add(!!(man.name && man.start_url && man.display), "Manifesto carregado", "Nome, início e modo de exibição precisam existir.");
+    } catch (e) { add(false, "Manifesto carregado", "Não consegui abrir o manifest.json. Confira se o arquivo foi enviado ao GitHub."); }
+    if (man && Array.isArray(man.icons)) {
+      for (const size of ["192x192", "512x512"]) {
+        const ic = man.icons.find((i) => i.sizes === size && (i.purpose || "any").includes("any"));
+        if (!ic) { add(false, "Ícone " + size, "Faltou declarar esse ícone no manifesto."); continue; }
+        try {
+          const resp = await fetch(new URL(ic.src, base), { cache: "no-store" });
+          if (!resp.ok) throw new Error(String(resp.status));
+          const bmp = await createImageBitmap(await resp.blob());
+          add(bmp.width >= parseInt(size, 10) - 1, "Ícone " + size + " (" + bmp.width + "x" + bmp.height + ")", "O tamanho real deve ser o declarado.");
+        } catch (e) { add(false, "Ícone " + size, "Arquivo " + ic.src + " não foi encontrado (erro " + e.message + "). Envie a pasta icons para o GitHub."); }
+      }
+    }
+    let reg = null;
+    try { reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null; } catch (e) { reg = null; }
+    add(!!(reg && reg.active), "Service worker ativo", reg ? "Está instalando ou falhou. Feche e abra o navegador de novo." : "Não registrou. Feche todas as abas do site e abra de novo.");
+    add(!!(window.__installEvt || window.__installFired), "O navegador liberou a instalação", "Ainda não avisou que dá para instalar. Recarregue a página e aguarde alguns segundos.");
+    setRows(r); setBusy(false);
+  };
+  const allOk = rows && rows.every((x) => x.ok);
+  return html`<${Card}>
+    <h3 style=${sectionTitle}>Diagnóstico de instalação</h3>
+    <p style=${{ fontSize: 13.5, color: C.textSec, marginTop: -6, marginBottom: 12 }}>Mostra o que impede (ou permite) instalar o FinForme neste aparelho.</p>
+    <${Btn} ghost onClick=${run}>${busy ? "Verificando…" : "Verificar instalação"}<//>
+    ${rows && html`<div style=${{ marginTop: 14, display: "grid", gap: 8 }}>
+      ${rows.map((x, i) => html`<div key=${i} style=${{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14 }}>
+        <span style=${{ fontWeight: 700, color: x.ok ? C.teal : C.alerta, width: 18 }}>${x.ok ? "✓" : "✕"}</span>
+        <div><div style=${{ fontWeight: 600 }}>${x.label}</div>${!x.ok && html`<div style=${{ fontSize: 12.5, color: C.textSec }}>${x.hint}</div>`}</div></div>`)}
+      <div style=${{ fontSize: 13, color: allOk ? C.teal : C.textSec, marginTop: 4, lineHeight: 1.5 }}>${allOk ? "Tudo certo. Use o botão Instalar ou o menu do navegador > Instalar app." : "Corrija os itens com ✕ e verifique de novo."}</div>
+    </div>`}
+  <//>`;
+}
+
+function InstallCard({ installEvt, onInstall }) {
+  if (isStandalone() || !isHttp()) return null;
+  return html`<div>
+    <${Card}>
+      <h3 style=${sectionTitle}>Instalar no celular / computador</h3>
+      ${installEvt
+        ? html`<div><p style=${{ fontSize: 13.5, color: C.textSec, marginTop: 0 }}>O navegador já liberou a instalação. Toque no botão para ter o FinForme como aplicativo, com ícone na tela inicial ou na área de trabalho.</p><${Btn} onClick=${onInstall}>Instalar<//></div>`
+        : html`<div style=${{ fontSize: 13.5, color: C.textSec, lineHeight: 1.55 }}>
+            <div><b style=${{ color: C.text }}>Android (Chrome): </b>toque nos três pontinhos ⋮ no canto superior e escolha <b>Instalar app</b> (ou "Adicionar à tela inicial").</div>
+            <div style=${{ marginTop: 8 }}><b style=${{ color: C.text }}>Computador (Chrome ou Edge): </b>clique no ícone de instalar na barra de endereço, ou no menu ⋮ e em <b>Instalar FinForme</b> (Chrome: "Salvar e compartilhar").</div>
+            <div style=${{ marginTop: 8 }}><b style=${{ color: C.text }}>iPhone/iPad (Safari): </b>toque em Compartilhar e depois em <b>Adicionar à Tela de Início</b>.</div></div>`}
+    <//>
+    <${InstallDiag} />
   </div>`;
 }
 
@@ -631,7 +698,7 @@ function FileButton({ accept, onFile, children }) {
     <span style=${{ fontSize: 13.5, color: C.textSec, overflowWrap: "anywhere", minWidth: 0 }}>${name || "Nenhum arquivo escolhido"}</span>
   </div>`;
 }
-function Ajustes({ s, setS, monthKey, restore, clearMonth }) {
+function Ajustes({ s, setS, monthKey, restore, clearMonth, installEvt, onInstall }) {
   const [bank, setBank] = useState(null);
   const [txt, setTxt] = useState("");
   const [msg, setMsg] = useState("");
@@ -658,6 +725,7 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth }) {
         <select style=${{ ...inputStyle, flex: "1 1 160px", width: "auto" }} value=${rule.category} onChange=${(e) => setRule({ ...rule, category: e.target.value })}>${CATS.map((c) => html`<option key=${c.key} value=${c.key}>${c.label}</option>`)}</select>
         <${Btn} disabled=${!rule.kw.trim()} onClick=${() => { setS((p) => ({ ...p, rules: [...p.rules, { kw: rule.kw.trim(), category: rule.category }] })); setRule({ ...rule, kw: "" }); }}>Adicionar<//></div>
       <div style=${{ marginTop: 10 }}><${Btn} ghost onClick=${applyAll}>Aplicar aos lançamentos sem categoria<//></div><//>
+    <${InstallCard} installEvt=${installEvt} onInstall=${onInstall} />
     <${Card}><h3 style=${sectionTitle}>Backup e exportação</h3>
       <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <${Btn} onClick=${() => download(`finforme-backup-${todayStr()}.json`, JSON.stringify(s), "application/json")}><${I.Download} size=${17} /> Baixar backup<//>
@@ -697,6 +765,20 @@ function App() {
 
   useEffect(() => { try { const v = localStorage.getItem(STORE) || localStorage.getItem(OLD_STORE); setS(v ? migrate(JSON.parse(v)) : initialState()); } catch { setS(initialState()); } }, []);
   const [newVer, setNewVer] = useState(null);
+  const [installEvt, setInstallEvt] = useState(window.__installEvt || null);
+  const [hideInstall, setHideInstall] = useState(() => { try { return sessionStorage.getItem("ff-install-later") === "1"; } catch (e) { return false; } });
+  useEffect(() => {
+    const h = () => setInstallEvt(window.__installEvt || null);
+    window.addEventListener("ff-install-ready", h);
+    return () => window.removeEventListener("ff-install-ready", h);
+  }, []);
+  const doInstall = async () => {
+    const ev = window.__installEvt;
+    if (!ev) return;
+    ev.prompt();
+    try { await ev.userChoice; } catch (e) { /* ignorado */ }
+    window.__installEvt = null; setInstallEvt(null);
+  };
   useEffect(() => startUpdateCheck(setNewVer), []);
   useEffect(() => {
     if (!s) return;
@@ -757,6 +839,11 @@ function App() {
           <span style=${{ fontWeight: 600, fontSize: 14.5, minWidth: 128, textAlign: "center" }}>${MONTHS[+monthKey.slice(5) - 1]} ${monthKey.slice(0, 4)}</span>
           <${IconBtn} onClick=${() => setMonthKey(shiftMonth(monthKey, 1))}><${I.ChevronRight} /><//></div>
       </div>
+      ${installEvt && !hideInstall && !isStandalone() && html`<div style=${{ background: "#EAF1FD", border: "1px solid #CFE0FB", borderRadius: 16, padding: "10px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10 }}>
+        <div style=${{ flex: 1, fontSize: 13.5 }}>Instale o FinForme no celular ou no computador para abrir como um aplicativo.</div>
+        <${Btn} ghost onClick=${() => { try { sessionStorage.setItem("ff-install-later", "1"); } catch (e) {} setHideInstall(true); }} style=${{ minHeight: 40, padding: "6px 12px", fontSize: 13.5 }}>Depois<//>
+        <${Btn} onClick=${doInstall} style=${{ minHeight: 40, padding: "6px 16px", fontSize: 14 }}>Instalar<//>
+      </div>`}
       <div style=${{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 8, marginBottom: 12 }}>
         ${TABS.map(([k, label, Ic]) => html`<button key=${k} onClick=${() => setTab(k)} style=${{ display: "flex", alignItems: "center", gap: 7, padding: "10px 15px", borderRadius: 13, whiteSpace: "nowrap", border: tab === k ? "none" : `1.5px solid ${C.borda}`, background: tab === k ? C.peach : C.card, color: tab === k ? "#fff" : C.text, fontWeight: 600, fontSize: 14, cursor: "pointer", minHeight: 44, fontFamily: "inherit" }}><${Ic} size=${17} />${label}</button>`)}
       </div>
@@ -766,7 +853,7 @@ function App() {
       ${tab === "pix" && html`<${Simples} ...${common} method="pix" title="PIX" onImport=${() => openImport("banco")} />`}
       ${tab === "cheque" && html`<${Simples} ...${common} method="cheque" title="cheques" />`}
       ${tab === "cartao" && html`<${CartaoTab} ...${common} setS=${setS} onImport=${() => openImport("cartao")} />`}
-      ${tab === "ajustes" && html`<${Ajustes} s=${s} setS=${setS} monthKey=${monthKey} restore=${restore} clearMonth=${clearMonth} />`}
+      ${tab === "ajustes" && html`<${Ajustes} s=${s} setS=${setS} monthKey=${monthKey} restore=${restore} clearMonth=${clearMonth} installEvt=${installEvt} onInstall=${doInstall} />`}
     </div>
     ${modal && modal.tx && html`<${TxModal} data=${modal.tx} state=${s} methods=${{ dinheiro: ["dinheiro"], pix: ["pix"], cheque: ["cheque"], cartao: ["cartao"], banco: ["banco", "pix"] }[tab]} onSave=${saveTx} onDelete=${delTx} onClose=${() => setModal(null)} />`}
     ${modal && modal.imp && html`<${ImportModal} state=${s} monthKey=${monthKey} defaultMethod=${modal.imp} onClose=${() => setModal(null)}

@@ -22,6 +22,11 @@
 </head>
 <body>
 <div id="root"><div id="boot">Carregando…</div></div>
+<script>
+  // guarda o convite de instalação do Chrome/Edge (Android e computador) para o botão "Instalar"
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); window.__installEvt = e; window.__installFired = true; window.dispatchEvent(new Event("ff-install-ready")); });
+  window.addEventListener("appinstalled", function () { window.__installEvt = null; window.dispatchEvent(new Event("ff-install-ready")); });
+</script>
 <script src="./lib/react.js"></script>
 <script src="./lib/react-dom.js"></script>
 <script src="./lib/htm.js"></script>

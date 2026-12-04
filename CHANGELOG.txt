@@ -1,5 +1,10 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.13.0
+- Instalar o app: novo cartão "Instalar no celular / computador" em Ajustes, com o botão Instalar (Chrome/Edge no
+  computador e Chrome no Android), instruções para Android, computador e iPhone, e o "Diagnóstico de instalação".
+- Faixa no topo "Instale o FinForme..." com os botões Instalar / Depois quando o navegador libera a instalação.
+  Some sozinha depois de instalado.
 v1.12.0
 - Ao importar um extrato (OFX ou PDF) de uma conta que ainda não existe, o app lê banco, agência e nº da conta do arquivo
   e oferece criar a conta: já vem preenchida (Nome, Agência, Nº da conta e Saldo inicial) e você confere antes de importar.
