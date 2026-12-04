@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.14.0";
+const VERSION = "1.14.1";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -158,10 +158,10 @@ function dueInfo(t) {
   if (d <= 7) return { tone: "gold", label: `Vence em ${d} dia${d === 1 ? "" : "s"}`, d };
   return { tone: "", label: `Vence ${brDate(t.date).slice(0, 5)}`, d };
 }
-// identificação do cliente: obrigatória para gerar backup (nome + CPF/CNPJ com 11 ou 14 dígitos)
+// identificação da empresa: obrigatória para gerar backup (nome + CPF/CNPJ com 11 ou 14 dígitos)
 const clientDigits = (c) => String((c && c.doc) || "").replace(/\D/g, "");
 const clientIdOk = (c) => !!(c && String(c.name || "").trim().length >= 2 && [11, 14].includes(clientDigits(c).length));
-const slugName = (n) => String(n || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "cliente";
+const slugName = (n) => String(n || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "empresa";
 const backupName = (c) => `finforme-backup-${slugName(c.name)}-${clientDigits(c).slice(-4)}-${todayStr()}.json`;
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type: type || "text/plain;charset=utf-8" }));
@@ -717,12 +717,12 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth, installEvt, onInstall
   const applyAll = () => { let n = 0; setS((p) => ({ ...p, tx: p.tx.map((t) => { if (t.category) return t; const c = applyRules(t.desc, p.rules); if (c) { n++; return { ...t, category: c }; } return t; }) })); setMsg("Regras aplicadas aos lançamentos sem categoria."); };
   return html`<div>
     <div style=${{ textAlign: "center", marginBottom: 14 }}><img src="./icons/logo.png" alt="FinForme - Suas finanças. Simples assim." style=${{ width: "100%", maxWidth: 260, borderRadius: 18 }} /></div>
-    <${Card}><h3 style=${sectionTitle}>Cliente</h3>
-      <${Field} label="Nome"><input style=${inputStyle} value=${s.client.name} onInput=${(e) => setS((p) => ({ ...p, client: { ...p.client, name: e.target.value } }))} /><//>
+    <${Card}><h3 style=${sectionTitle}>Empresa</h3>
+      <${Field} label="Nome da empresa"><input style=${inputStyle} value=${s.client.name} onInput=${(e) => setS((p) => ({ ...p, client: { ...p.client, name: e.target.value } }))} /><//>
       <${Field} label="CPF / CNPJ"><input style=${inputStyle} value=${s.client.doc} onInput=${(e) => setS((p) => ({ ...p, client: { ...p.client, doc: e.target.value } }))} /><//>
       <${Field} label="Saldo inicial do caixa (dinheiro)"><input style=${inputStyle} inputMode="decimal" defaultValue=${s.cashInitial ? String(s.cashInitial).replace(".", ",") : ""} onBlur=${(e) => setS((p) => ({ ...p, cashInitial: P.parseAmount(e.target.value || "0") || 0 }))} /><//><//>
     <${Card}><div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}><h3 style=${{ ...sectionTitle, margin: 0 }}>Contas bancárias</h3><${Btn} ghost onClick=${() => setBank({})}><${I.Plus} size=${16} /> Conta<//></div>
-      ${s.banks.length === 0 ? html`<${Empty} text="Cadastre os bancos do cliente para vincular os extratos." />` : s.banks.map((b) => html`<div key=${b.id} style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: `1px solid ${C.borda}` }}><div><b>${b.name}</b><div style=${{ fontSize: 12.5, color: C.textSec }}>${b.acctId ? "Conta " + b.acctId + " · " : ""}Saldo inicial ${fmt(b.initial)}</div></div><${IconBtn} onClick=${() => setBank(b)}><${I.Pencil} size=${16} /><//></div>`)}<//>
+      ${s.banks.length === 0 ? html`<${Empty} text="Cadastre os bancos da empresa para vincular os extratos." />` : s.banks.map((b) => html`<div key=${b.id} style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: `1px solid ${C.borda}` }}><div><b>${b.name}</b><div style=${{ fontSize: 12.5, color: C.textSec }}>${b.acctId ? "Conta " + b.acctId + " · " : ""}Saldo inicial ${fmt(b.initial)}</div></div><${IconBtn} onClick=${() => setBank(b)}><${I.Pencil} size=${16} /><//></div>`)}<//>
     <${CategoriasCard} s=${s} setS=${setS} />
     <${Card}><h3 style=${sectionTitle}>Regras de categoria automática</h3>
       <div style=${{ fontSize: 13.5, color: C.textSec, marginBottom: 10 }}>Se a descrição contiver o texto, a categoria é aplicada na importação.</div>
@@ -736,7 +736,7 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth, installEvt, onInstall
       <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <${Btn} disabled=${!idOk} onClick=${() => download(backupName(s.client), JSON.stringify({ ...s, _backup: { app: "FinForme", version: VERSION, date: new Date().toISOString(), clientName: s.client.name.trim(), clientDoc: clientDigits(s.client) } }), "application/json")}><${I.Download} size=${17} /> Baixar backup<//>
         <${Btn} ghost onClick=${exportCsv}>Exportar CSV (Excel)<//></div>
-      ${!idOk && html`<div style=${{ background: "#FDECE9", border: "1px solid #F2B6AC", color: C.alerta, borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 12 }}>Para baixar o backup, preencha <b>Nome</b> e <b>CPF / CNPJ</b> do cliente no cartão <b>Cliente</b> (acima). Assim cada backup fica identificado e não se mistura com o de outro cliente.</div>`}
+      ${!idOk && html`<div style=${{ background: "#FDECE9", border: "1px solid #F2B6AC", color: C.alerta, borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 12 }}>Para baixar o backup, preencha <b>Nome</b> e <b>CPF / CNPJ</b> da empresa no cartão <b>Empresa</b> (acima). Assim cada backup fica identificado e não se mistura com o de outra empresa.</div>`}
       <div style=${{ marginBottom: 12 }}>
         <div style=${{ fontSize: 13, fontWeight: 600, color: C.textSec, marginBottom: 6 }}>Restaurar backup (arquivo)</div>
         <${FileButton} accept=".json,application/json" onFile=${async (f) => { restore(await f.text(), setMsg); }}>Escolher arquivo<//>
@@ -837,8 +837,8 @@ function App() {
     const other = hasCur && ((bDoc && cDoc && bDoc !== cDoc) || (bDoc && !cDoc && cName) || (!bDoc && !!cDoc));
     const lines = [`Este backup é de: ${bName || "(sem nome)"}${bDoc ? " — " + bDoc : ""}${o._backup && o._backup.date ? " (gerado em " + o._backup.date.slice(0, 10).split("-").reverse().join("/") + ")" : ""}.`,
       hasCur ? `Os dados atuais deste aparelho (${cName || "sem nome"}${cDoc ? " — " + cDoc : ""}, ${s.tx.length} lançamentos) serão SUBSTITUÍDOS e não dá para desfazer.` : "Nenhum dado será perdido neste aparelho."];
-    if (other) lines.unshift("⚠ ATENÇÃO: este backup parece ser de OUTRO cliente.");
-    if (!bName && !bDoc) lines.push("Este backup não tem a identificação do cliente.");
+    if (other) lines.unshift("⚠ ATENÇÃO: este backup parece ser de OUTRA empresa.");
+    if (!bName && !bDoc) lines.push("Este backup não tem a identificação da empresa.");
     setConfirmBox({ label: other ? "Substituir mesmo assim" : "Restaurar", text: lines.join("\n"), yes: () => { delete o._backup; setS(migrate(o)); setConfirmBox(null); say("Backup restaurado."); } });
   };
   const clearMonth = () => setConfirmBox({ text: `Apagar TODOS os lançamentos de ${monthLabel(monthKey)}? Não dá para desfazer.`, yes: () => { setS((p) => ({ ...p, tx: p.tx.filter((t) => effMonth(t, p.card) !== monthKey) })); setConfirmBox(null); } });

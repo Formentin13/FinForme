@@ -1,9 +1,13 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.14.1
+- O cadastro "Cliente" passou a se chamar "Empresa" (Ajustes), com o campo "Nome da empresa", e os avisos de backup e
+  restauração também falam em "empresa" (ex.: "este backup parece ser de OUTRA empresa").
+- O arquivo de backup continua: finforme-backup-NOME-DA-EMPRESA-ULTIMOS4DOCUMENTO-AAAA-MM-DD.json.
 v1.14.0
 - Backup identificado: o botão "Baixar backup" só funciona com Nome e CPF/CNPJ (11 ou 14 dígitos) preenchidos no cartão
-  Cliente; sem isso aparece um aviso explicando o motivo.
-- O arquivo agora leva o nome do cliente: finforme-backup-NOME-DO-CLIENTE-ULTIMOS4DOCUMENTO-AAAA-MM-DD.json, e guarda
+  Empresa; sem isso aparece um aviso explicando o motivo.
+- O arquivo agora leva o nome da empresa: finforme-backup-NOME-DA-EMPRESA-ULTIMOS4DOCUMENTO-AAAA-MM-DD.json, e guarda
   dentro a identificação, a versão e a data do backup.
 - Ao restaurar um backup, o app mostra de quem é o backup, quem será substituído e quantos lançamentos, e pede
   confirmação. Se o backup parece ser de OUTRO cliente (CPF/CNPJ diferente), mostra um alerta em destaque.

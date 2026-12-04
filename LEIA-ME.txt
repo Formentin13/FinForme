@@ -1,4 +1,4 @@
-﻿FINFORME v1.14.0 - Suas finanças. Simples assim.
+﻿FINFORME v1.14.1 - Suas finanças. Simples assim.
 
 COMO COLOCAR NO AR (grátis):
 1) Descompacte este .zip.
@@ -7,7 +7,7 @@ COMO COLOCAR NO AR (grátis):
    (Os arquivos já estão incluídos: funciona offline depois da primeira abertura.)
 
 COMO USAR:
-- Ajustes > Contas bancárias: cadastre os bancos do cliente e o saldo inicial.
+- Ajustes > Contas bancárias: cadastre os bancos da empresa e o saldo inicial.
 - Cheques: registre cheques emitidos (Pago) ou recebidos (Recebido) com o nº do cheque e a conta.
 - Bancos / PIX / Cartão > Importar extrato: escolha um arquivo OFX (recomendado) ou PDF,
   confira a lista e confirme. Lançamentos já importados são detectados e ignorados.
@@ -18,7 +18,7 @@ COMO USAR:
   com o mesmo valor) ou Variável (repete todo mês com valor estimado).
 - A Visão Geral mostra os vencimentos (vencidos e próximos 7 dias) com o botão Pagar/Receber.
 - Ao importar um extrato, lançamentos agendados com valor e data parecidos recebem baixa automática.
-- Ajustes > Cliente: preencha Nome e CPF/CNPJ (necessário para baixar o backup).
+- Ajustes > Empresa: preencha Nome e CPF/CNPJ (necessário para baixar o backup).
 - Ajustes > Backup: baixe o backup com frequência. Os dados ficam só neste aparelho/navegador.
 
 OBSERVAÇÃO SOBRE PDF: a leitura depende do layout do banco. A tela de revisão mostra se o saldo do
