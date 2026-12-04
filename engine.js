@@ -139,6 +139,47 @@
     return head && pages.some((p) => p.lines.some((l) => /\(\s*[+-]\s*\)\s*$/.test(l.text)));
   }
 
+  /* ----------------------------- identidade (empresa, CPF/CNPJ, agência, conta) ----------------------------- */
+  const BANK_CNPJ = ["30306294", "31872495", "02038232", "90400888", "60701190", "60746948", "00360305", "01181521", "00000000", "92702067", "58160789", "62232889"];
+  const LABEL_WORDS = /^(EXTRATO|SALDO|PERIODO|DATA\b|COOPERATIVA|BANCO|SISTEMA|PLATAFORMA|INTERNET|CONSULTA|CONTA|AGENCIA|CPF|CNPJ|TIPO|HISTORICO|LANCAMENTOS|RAZAO SOCIAL CNPJ)/;
+  function identity(pages) {
+    const all = (pages[0] ? pages[0].lines : []).slice(0, 45).map((l) => l.text.normalize("NFC").replace(/\s+/g, " ").trim()).filter(Boolean);
+    const cut = all.findIndex((t) => /^\d{2}\/\d{2}(\/\d{2,4})?(?!\d)/.test(t) && /\d,\d{2}(?!\d)/.test(t)); // 1ª linha de lançamento (data + valor)
+    const L = cut >= 0 ? all.slice(0, cut) : all; // só o cabeçalho: nunca lançamentos
+    const out = { name: "", doc: "", branch: "", account: "" };
+    // CPF/CNPJ completo (mascarado com * não vale; CNPJ do próprio banco é ignorado)
+    for (const t of L) {
+      const m14 = t.match(/(?:^|[^\d.\/-])(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14})(?!\d)/), m11 = t.match(/(?:^|[^\d.\/-])(\d{3}\.\d{3}\.\d{3}-\d{2})(?!\d)/);
+      const hit = m14 ? m14[1] : m11 ? m11[1] : "";
+      if (!hit) continue;
+      if (!/CNPJ|CPF/i.test(t) && !/\b\d{14}\s+\d{3}\s+\d/.test(t)) continue; // precisa vir rotulado (ou ser a linha de dados do BTG)
+      const dg = hit.replace(/\D/g, "");
+      if (BANK_CNPJ.includes(dg.slice(0, 8))) continue;
+      out.doc = dg; break;
+    }
+    const okName = (v) => { v = (v || "").replace(/\s+(?:CPF|CNPJ|AG[EÊ]NCIA|AG:|CONTA|PER[IÍ]ODO|COOP)\b.*$/i, "").replace(/\s*[•|].*$/, "").replace(/^[\s\/\-:]+|[\s\/\-:,]+$/g, "").trim(); return v.length >= 3 && /[A-Za-zÀ-ÿ]{3}/.test(v) && !LABEL_WORDS.test(norm(v)) ? v : ""; };
+    const tries = [
+      (t) => { const m = t.match(/^(?:Nome(?: empresarial)?|Associado|Titular|Cliente|Cooperado(?:\(a\))?|Raz[aã]o social)\s*:\s*(.+)$/i); return m && m[1]; },
+      (t) => { const m = t.match(/^Conta(?:\s+corrente)?\s*:?\s*\d[\d.\-]*\s*(?:\/|-)?\s*([A-Za-zÀ-ÿ].+)$/i); return m && m[1]; },
+      (t) => { const m = t.match(/^(.+?)\s*[•\-–|]\s*CNPJ\b/i); return m && m[1]; },
+      (t) => { const m = t.match(/^(.+?)\s+\d{14}\b/); return m && m[1]; },
+      (t) => { const m = t.match(/^(.+?)\s+Ag[êe]ncia\s*:/i); return m && m[1]; },
+      (t) => { const m = t.match(/^(.+?)\s*-\s*[\d.\/*-]*\*[\d.\/*-]*$/); return m && m[1]; },
+    ];
+    outer: for (const f of tries) for (const t of L) { const v = okName(f(t)); if (v) { out.name = v; break outer; } }
+    const head = L.join(" | ");
+    const bt = L.map((t) => t.match(/\b\d{14}\s+\d{3}\s+(\d{1,5}(?:-\d)?)\s+([\d.\-]+)\s*$/)).find(Boolean);
+    if (bt) { out.branch = bt[1]; out.account = bt[2]; }
+    else {
+      const b = head.match(/Ag[êe]ncia\s*:?\s*(\d+(?:-\d)?)/i) || head.match(/\bAG\s*:\s*(\d+(?:-\d)?)/i) || head.match(/Cooperativa\s*:\s*(\d+(?:-\d)?)/i);
+      const al = L.map((t) => t.match(/^Conta(?:\s+(?:corrente|de pagamento))?\s*[:\-]?\s*(\d[\d.\-]*)/i)).find(Boolean);
+      const a = al || head.match(/\bConta\s*:\s*(\d[\d.\-]*)/i);
+      if (b) out.branch = b[1];
+      if (a) out.account = a[1].replace(/[.\-]+$/, "");
+    }
+    return out;
+  }
+
   function metadataFromPages(pages) {
     const all = pages.flatMap((p) => p.lines);
     const n = norm(all.map((l) => l.text).join("\n"));
@@ -184,7 +225,8 @@
     else if (per2) ds = [parseDate(per2[1]), parseDate(per2[2])];
     else ds = all.map((l) => { const m = l.text.match(/^\s*(\d{2}\/\d{2}\/\d{4})\b/); return m ? parseDate(m[1]) : null; }).filter(Boolean);
     ds = ds.filter((d) => d && !d.endsWith("-00")).sort();
-    return { bank, branch, account, company, start: ds[0] || "", end: ds[ds.length - 1] || "", type: "CHECKING", currency: "BRL" };
+    const id = identity(pages);
+    return { bank, branch: id.branch || branch, account: id.account || account, company: id.name || company, doc: id.doc, start: ds[0] || "", end: ds[ds.length - 1] || "", type: "CHECKING", currency: "BRL" };
   }
 
   /* ----------------------------- leitura dos lançamentos ----------------------------- */
@@ -516,7 +558,7 @@
         check.status = delta === 0 ? "ajustado" : "diferenca";
       }
     }
-    return { kind: "banco", items, meta: { bank: d.bank, bankName: BANKS[d.bank] || "", branch: d.branch, account: d.account, company: d.company, start: d.start, end: d.end, model: d.model }, check, unreadable, outside, lineCount: 0 };
+    return { kind: "banco", items, meta: { bank: d.bank, bankName: BANKS[d.bank] || "", branch: d.branch, account: d.account, company: d.company, doc: d.doc || "", start: d.start, end: d.end, model: d.model }, check, unreadable, outside, lineCount: 0 };
   }
 
   async function parsePdfEngine(buf, pdfjsLib, fallbackYear, password) {
@@ -528,6 +570,6 @@
     return res;
   }
 
-  root.MMEngine = { norm, parseMoney, parseDate, makeLines, itemsToWords, readPdfPages, metadataFromPages, parsePages, toResult, parsePdfEngine, BANKS };
+  root.MMEngine = { identity, norm, parseMoney, parseDate, makeLines, itemsToWords, readPdfPages, metadataFromPages, parsePages, toResult, parsePdfEngine, BANKS };
   if (typeof module !== "undefined") module.exports = root.MMEngine;
 })(typeof window !== "undefined" ? window : globalThis);

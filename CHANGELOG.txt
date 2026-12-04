@@ -1,5 +1,14 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.15.0
+- Arrastar e soltar: dá para soltar um OFX ou PDF em qualquer lugar da janela do FinForme (inclusive no app instalado no
+  computador) e a importação abre sozinha. Dentro da importação a área também aceita soltar o arquivo.
+- O botão "Importar" (com o total) agora fica fixo no rodapé da janela de importação: não precisa mais rolar a tela.
+- Empresa e CPF/CNPJ pelo extrato: ao importar um PDF, o app lê o nome da empresa e o CPF/CNPJ (quando o extrato traz) e
+  oferece preencher o cadastro "Empresa". Se o cadastro já tem outro CPF/CNPJ, mostra o alerta "este extrato parece ser de
+  OUTRA empresa" antes de importar.
+- Leitura de agência e nº da conta dos PDFs mais precisa (Sicoob, Banco do Brasil, Sicredi, Santander, Acentra, C6, BTG,
+  Unicred) e da empresa em todos eles; o OFX não traz nome da empresa nem CPF/CNPJ, só banco, agência e conta.
 v1.14.1
 - O cadastro "Cliente" passou a se chamar "Empresa" (Ajustes), com o campo "Nome da empresa", e os avisos de backup e
   restauração também falam em "empresa" (ex.: "este backup parece ser de OUTRA empresa").

@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.14.1";
+const VERSION = "1.15.0";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -159,6 +159,7 @@ function dueInfo(t) {
   return { tone: "", label: `Vence ${brDate(t.date).slice(0, 5)}`, d };
 }
 // identificação da empresa: obrigatória para gerar backup (nome + CPF/CNPJ com 11 ou 14 dígitos)
+const fmtDoc = (d) => { d = String(d || "").replace(/\D/g, ""); if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4"); if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5"); return d; };
 const clientDigits = (c) => String((c && c.doc) || "").replace(/\D/g, "");
 const clientIdOk = (c) => !!(c && String(c.name || "").trim().length >= 2 && [11, 14].includes(clientDigits(c).length));
 const slugName = (n) => String(n || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "empresa";
@@ -366,7 +367,7 @@ function acctInfo(res, type) {
   let code = "", branch = "", number = "", name = "", opening = null;
   if (type === "pdf") {
     const m = res.meta || {};
-    code = m.bank || ""; branch = m.branch || ""; number = m.account || ""; name = m.bankName || "";
+    code = m.bank || ""; branch = m.branch || ""; number = m.account || ""; name = m.bankName || (m.bank ? "" : "Conta");
     if (res.check && res.check.opening != null) opening = res.check.opening / 100;
   } else {
     code = res.bankId || ""; branch = res.branchId || ""; number = res.acctId || ""; name = names[code] || res.org || "";
@@ -375,8 +376,9 @@ function acctInfo(res, type) {
       if (res.ledger.date >= last) opening = Math.round((res.ledger.amount - res.items.filter((i) => !i.info).reduce((a, i) => a + i.value, 0)) * 100) / 100;
     }
   }
-  if (!number && !name) return null;
-  return { code, branch, number, name: [name, number].filter(Boolean).join(" · ") || "Conta importada", opening };
+  const holder = type === "pdf" && res.meta && (res.meta.company || res.meta.doc) ? { name: res.meta.company || "", doc: res.meta.doc || "" } : null;
+  if (!number && !name && !holder) return null;
+  return { code, branch, number, name: [name, number].filter(Boolean).join(" · ") || "Conta importada", opening, holder };
 }
 
 /* Resumo da leitura do PDF: banco/período detectados e conferência de saldo */
@@ -397,7 +399,7 @@ function PdfCheck({ parsed }) {
 }
 
 /* ------------------------------ Importação OFX / PDF ------------------------------ */
-function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
+function ImportModal({ state, monthKey, onImport, onClose, defaultMethod, dropFile }) {
   const [step, setStep] = useState("pick");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -410,6 +412,9 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
   const [needPw, setNeedPw] = useState(false);
   const [newId] = useState(uid);
   const [nb, setNb] = useState(null); // conta nova sugerida pelo arquivo
+  const [holder, setHolder] = useState(null); // empresa/CNPJ lidos do arquivo
+  const [fillClient, setFillClient] = useState(true);
+  const [over, setOver] = useState(false);
   const [pw, setPw] = useState("");
 
   const sameTx = (a, b) => (a.fitid && b.fitid && a.fitid === b.fitid && (a.bankId || "") === (b.bankId || "")) || (a.date === b.date && Math.abs(a.value - b.value) < 0.005 && norm(a.desc) === norm(b.desc));
@@ -426,7 +431,7 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
       setParsed(res);
       if (res.kind === "cartao") setAsCard(true);
       const info = acctInfo(res, f.type);
-      setNb(null);
+      setNb(null); setHolder(info && info.holder ? info.holder : null); setFillClient(true);
       if (info) {
         const b = state.banks.find((b) => digits(b.acctId) && digits(info.number) && (digits(b.acctId) === digits(info.number) || digits(info.number).endsWith(digits(b.acctId)) || digits(b.acctId).endsWith(digits(info.number))));
         if (b) setBankId(b.id);
@@ -460,28 +465,36 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
     }));
   }, [parsed, bankId, asCard]);
 
-  async function pick(e) {
-    const fl = e.target.files[0]; if (!fl) return;
+  async function openFile(fl) {
+    if (!fl) return;
+    if (!/\.(ofx|qfx|pdf)$/i.test(fl.name)) { setErr("Este arquivo não é um extrato. Use um arquivo OFX ou PDF."); return; }
     const type = /\.pdf$/i.test(fl.name) ? "pdf" : "ofx";
     const buf = await fl.arrayBuffer();
     const f = { name: fl.name, buf, type }; setFile(f); run(f, year);
   }
+  const pick = (e) => openFile(e.target.files[0]);
+  useEffect(() => { if (dropFile) openFile(dropFile); }, []);
+  const onDrop = (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); const fl = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (step === "pick") openFile(fl); };
   const flip = (k) => setRows((r) => r.map((x) => (x._k === k ? { ...x, value: -x.value, uncertain: false } : x)));
   const tog = (k) => setRows((r) => r.map((x) => (x._k === k ? { ...x, sel: !x.sel } : x)));
   const chosen = rows.filter((r) => r.sel);
+  const curDoc = digits(state.client.doc), holderDoc = holder ? digits(holder.doc) : "";
+  const otherCompany = !!(holder && ((holderDoc && curDoc && holderDoc !== curDoc) || (!holderDoc && holder.name && state.client.name && curDoc && norm(holder.name) !== norm(state.client.name) && !norm(state.client.name).includes(norm(holder.name).slice(0, 10)))));
+  const fillNeeded = !!(holder && !otherCompany && ((!state.client.name && holder.name) || (!state.client.doc && holder.doc)));
   const sum = chosen.reduce((s, r) => s + r.value, 0);
   const confirm = () => {
     const settles = chosen.filter((r) => r.match).map((r) => ({ id: r.match.id, patch: { status: "feito", value: r.value, date: r.date, method: r.method, bankId: r.bankId, fitid: r.fitid, source: file.type, est: false } }));
     const newBank = bankId === newId && nb && !asCard ? { id: newId, name: nb.name.trim() || "Conta importada", acctId: nb.acctId.trim(), branch: nb.branch.trim(), bankCode: nb.code || "", initial: P.parseAmount(nb.initial || "0") || 0 } : null;
-    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, chequeNo: r.chequeNo || "", bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles, newBank);
+    const clientFill = holder && fillClient && fillNeeded ? { name: (!state.client.name && holder.name) || "", doc: (!state.client.doc && holder.doc) || "" } : null;
+    onImport(chosen.filter((r) => !r.match).map((r) => ({ id: uid(), date: r.date, desc: r.desc, value: r.value, method: r.method, chequeNo: r.chequeNo || "", bankId: r.bankId, category: r.category, nf: "", note: "", checked: false, fitid: r.fitid, source: file.type })), settles, newBank, clientFill);
   };
-  return html`<${Modal} title="Importar extrato" wide onClose=${onClose}>
+  return html`<${Modal} title="Importar extrato" wide onClose=${onClose}><div data-importing="1" onDragOver=${(e) => e.preventDefault()} onDrop=${(e) => { e.preventDefault(); if (step === "pick") onDrop(e); }}>
     ${step === "pick" && html`<div>
       <p style=${{ marginTop: 0, color: C.textSec, fontSize: 14.5 }}>Escolha o arquivo do extrato: <b>OFX</b> (recomendado, mais preciso) ou <b>PDF</b> (leitura aproximada — você confere antes de importar).</p>
       ${state.banks.length === 0 && html`<div style=${{ background: "#EAF1FD", borderRadius: 12, padding: 12, fontSize: 14, marginBottom: 12 }}>Cadastre uma conta em <b>Ajustes → Contas bancárias</b> para vincular os lançamentos a um banco.</div>`}
       <${Field} label="Ano dos lançamentos (usado quando o PDF só traz dia/mês)"><input style=${inputStyle} inputMode="numeric" value=${year} onInput=${(e) => setYear(+e.target.value || year)} /><//>
-      <label style=${{ display: "block", border: `2px dashed ${C.peach}`, borderRadius: 16, padding: "28px 16px", textAlign: "center", cursor: "pointer", background: "#EAF1FD" }}>
-        <${I.FileUp} size=${30} /><div style=${{ fontWeight: 600, marginTop: 8 }}>${busy ? "Lendo arquivo…" : "Toque para escolher OFX ou PDF"}</div>
+      <label onDragOver=${(e) => { e.preventDefault(); setOver(true); }} onDragLeave=${() => setOver(false)} onDrop=${onDrop} style=${{ display: "block", border: `2px dashed ${C.peach}`, borderRadius: 16, padding: "28px 16px", textAlign: "center", cursor: "pointer", background: over ? "#CFE0FB" : "#EAF1FD" }}>
+        <${I.FileUp} size=${30} /><div style=${{ fontWeight: 600, marginTop: 8 }}>${busy ? "Lendo arquivo…" : over ? "Solte o arquivo aqui" : "Arraste o OFX ou PDF para cá, ou toque para escolher"}</div>
         <input type="file" accept=".ofx,.qfx,.pdf,application/pdf" onChange=${pick} style=${{ display: "none" }} />
       </label>
       ${err && html`<div style=${{ color: C.alerta, marginTop: 12, fontSize: 14 }}>${err}</div>`}
@@ -507,9 +520,11 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
         <${Field} label="Saldo inicial (R$)"><input style=${inputStyle} inputMode="decimal" value=${nb.initial} onInput=${(e) => setNb({ ...nb, initial: e.target.value })} placeholder="0,00" /><//>
         <div style=${{ fontSize: 12.5, color: C.textSec, marginBottom: 10 }}>${nb.initial !== "" ? "Saldo inicial sugerido pelo próprio extrato (saldo antes do primeiro lançamento). Confira." : "Informe o saldo antes do primeiro lançamento, se souber."}</div>
       </div>`}
+      ${otherCompany && html`<div style=${{ background: "#FDECE9", border: "1px solid #F2B6AC", color: C.alerta, borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10 }}><b>⚠ Este extrato parece ser de OUTRA empresa:</b> ${holder.name}${holder.doc ? " — " + fmtDoc(holder.doc) : ""}.<br />Cadastro atual: ${state.client.name || "(sem nome)"}${state.client.doc ? " — " + fmtDoc(state.client.doc) : ""}. Confira antes de importar.</div>`}
+      ${fillNeeded && html`<label style=${{ display: "flex", gap: 10, alignItems: "flex-start", background: "#EAF1FD", border: "1px solid #CFE0FB", borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10, cursor: "pointer" }}><input type="checkbox" checked=${fillClient} onChange=${(e) => setFillClient(e.target.checked)} style=${{ width: 20, height: 20, flexShrink: 0 }} /><span>Preencher o cadastro da <b>Empresa</b> com o que o extrato informa: <b>${[(!state.client.name && holder.name) || "", (!state.client.doc && holder.doc) ? fmtDoc(holder.doc) : ""].filter(Boolean).join(" — ")}</b></span></label>`}
       ${file.type === "pdf" && parsed && parsed.check && html`<${PdfCheck} parsed=${parsed} />`}
       ${file.type === "pdf" && html`<div style=${{ background: "#EAF1FD", borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 10 }}>Leitura de PDF é aproximada. Confira datas, valores e o sinal (entrada/saída). Linhas marcadas <b>?</b> tiveram o sinal presumido — toque em ⇅ para inverter.</div>`}
-      <div style=${{ border: `1px solid ${C.borda}`, borderRadius: 14, background: C.card, maxHeight: "46vh", overflowY: "auto" }}>
+      <div style=${{ border: `1px solid ${C.borda}`, borderRadius: 14, background: C.card, maxHeight: "min(46vh, 360px)", overflowY: "auto" }}>
         ${rows.map((r) => html`<div key=${r._k} style=${{ display: "flex", gap: 8, alignItems: "center", padding: "9px 10px", borderBottom: `1px solid ${C.borda}`, opacity: r.sel ? 1 : 0.5 }}>
           <input type="checkbox" checked=${r.sel} onChange=${() => tog(r._k)} style=${{ width: 20, height: 20, flexShrink: 0 }} />
           <div style=${{ flex: 1, minWidth: 0 }}>
@@ -520,10 +535,12 @@ function ImportModal({ state, monthKey, onImport, onClose, defaultMethod }) {
           <${IconBtn} onClick=${() => flip(r._k)} title="Inverter entrada/saída"><${I.ArrowUpDown} size=${16} /><//>
         </div>`)}
       </div>
-      <div style=${{ display: "flex", justifyContent: "space-between", margin: "12px 2px", fontSize: 14 }}><span>${chosen.length} selecionados</span><b>Saldo: ${fmt(sum)}</b></div>
-      <div style=${{ display: "flex", gap: 10 }}><${Btn} full disabled=${!chosen.length} onClick=${confirm}>Importar ${chosen.length}<//><${Btn} ghost onClick=${() => { setStep("pick"); setParsed(null); }}>Voltar<//></div>
+      <div style=${{ position: "sticky", bottom: -28, background: C.bg, margin: "10px -20px -28px", padding: "10px 20px 18px", borderTop: `1px solid ${C.borda}`, zIndex: 5 }}>
+        <div style=${{ display: "flex", justifyContent: "space-between", margin: "0 2px 8px", fontSize: 14 }}><span>${chosen.length} selecionados</span><b>Saldo: ${fmt(sum)}</b></div>
+        <div style=${{ display: "flex", gap: 10 }}><${Btn} full disabled=${!chosen.length} onClick=${confirm}>Importar ${chosen.length}<//><${Btn} ghost onClick=${() => { setStep("pick"); setParsed(null); }}>Voltar<//></div>
+      </div>
     </div>`}
-  <//>`;
+  </div><//>`;
 }
 
 /* ------------------------------ Abas ------------------------------ */
@@ -772,6 +789,18 @@ function App() {
 
   useEffect(() => { try { const v = localStorage.getItem(STORE) || localStorage.getItem(OLD_STORE); setS(v ? migrate(JSON.parse(v)) : initialState()); } catch { setS(initialState()); } }, []);
   const [newVer, setNewVer] = useState(null);
+  // arrastar e soltar um OFX/PDF em qualquer lugar da janela abre a importação
+  useEffect(() => {
+    const over = (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); };
+    const drop = (e) => {
+      if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) return;
+      e.preventDefault();
+      if (document.querySelector("[data-importing]")) return; // a própria janela de importação trata
+      setModal({ imp: "banco", dropFile: e.dataTransfer.files[0] });
+    };
+    window.addEventListener("dragover", over); window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  }, []);
   const [installEvt, setInstallEvt] = useState(window.__installEvt || null);
   const [hideInstall, setHideInstall] = useState(() => { try { return sessionStorage.getItem("ff-install-later") === "1"; } catch (e) { return false; } });
   useEffect(() => {
@@ -874,8 +903,8 @@ function App() {
       ${tab === "ajustes" && html`<${Ajustes} s=${s} setS=${setS} monthKey=${monthKey} restore=${restore} clearMonth=${clearMonth} installEvt=${installEvt} onInstall=${doInstall} />`}
     </div>
     ${modal && modal.tx && html`<${TxModal} data=${modal.tx} state=${s} methods=${{ dinheiro: ["dinheiro"], pix: ["pix"], cheque: ["cheque"], cartao: ["cartao"], banco: ["banco", "pix"] }[tab]} onSave=${saveTx} onDelete=${delTx} onClose=${() => setModal(null)} />`}
-    ${modal && modal.imp && html`<${ImportModal} state=${s} monthKey=${monthKey} defaultMethod=${modal.imp} onClose=${() => setModal(null)}
-      onImport=${(list, settles, newBank) => { setS((p) => ({ ...p, banks: newBank ? [...p.banks, newBank] : p.banks, tx: [...p.tx.map((t) => { const st = (settles || []).find((x) => x.id === t.id); return st ? { ...t, ...st.patch } : t; }), ...list] })); const d = [...list, ...(settles || []).map((x) => x.patch)].map((x) => x.date).sort()[0]; if (d) setMonthKey(d.slice(0, 7)); setModal(null); }} />`}
+    ${modal && modal.imp && html`<${ImportModal} state=${s} monthKey=${monthKey} defaultMethod=${modal.imp} dropFile=${modal.dropFile} onClose=${() => setModal(null)}
+      onImport=${(list, settles, newBank, clientFill) => { setS((p) => ({ ...p, client: clientFill ? { ...p.client, name: clientFill.name || p.client.name, doc: clientFill.doc || p.client.doc } : p.client, banks: newBank ? [...p.banks, newBank] : p.banks, tx: [...p.tx.map((t) => { const st = (settles || []).find((x) => x.id === t.id); return st ? { ...t, ...st.patch } : t; }), ...list] })); const d = [...list, ...(settles || []).map((x) => x.patch)].map((x) => x.date).sort()[0]; if (d) setMonthKey(d.slice(0, 7)); setModal(null); }} />`}
     ${newVer && html`<div role="status" style=${{ position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 300, maxWidth: 520, margin: "0 auto", background: "#0A2A6B", color: "#fff", borderRadius: 16, padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 8px 30px rgba(10,42,107,0.35)" }}>
       <div style=${{ flex: 1, fontSize: 14, lineHeight: 1.35 }}><b>Nova versão disponível</b><div style=${{ opacity: 0.85, fontSize: 12.5 }}>Você usa a v${VERSION}; a v${newVer} já está no ar.</div></div>
       <button onClick=${() => { try { sessionStorage.setItem("mm-update-later", newVer); } catch (e) {} setNewVer(null); }} style=${{ background: "transparent", color: "#fff", border: "1.5px solid rgba(255,255,255,0.5)", borderRadius: 12, padding: "9px 12px", fontWeight: 600, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Depois</button>
