@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.15.2";
+const VERSION = "1.15.4";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -370,9 +370,16 @@ function acctInfo(res, type) {
     code = m.bank || ""; branch = m.branch || ""; number = m.account || ""; name = m.bankName || (m.bank ? "" : "Conta");
     if (res.check && res.check.opening != null) opening = res.check.opening / 100;
   } else {
-    code = res.bankId || ""; branch = res.branchId || ""; number = res.acctId || ""; name = names[code] || res.org || "";
+    code = String(res.bankId || "").replace(/\D/g, ""); if (code.length === 4 && code[0] === "0") code = code.slice(1); if (code && code.length < 3) code = code.padStart(3, "0");
+    branch = res.branchId || ""; number = res.acctId || ""; name = names[code] || res.org || "";
     // Acentra/Ailos (085): o ACCTID vem como agência (4 dígitos) + conta (8 dígitos) colados
     if (code === "085" && !branch && /^\d{12}$/.test(number)) { branch = number.slice(0, 4); number = number.slice(4); }
+    // Itaú (341): ACCTID = agência (4) + conta (5) + dígito (1); ex.: 6448662996 -> agência 6448, conta 66299-6
+    if (code === "341" && !branch && /^\d{10}$/.test(number)) { const c6 = number.slice(-6); branch = number.slice(0, 4); number = c6.slice(0, 5) + "-" + c6.slice(5); }
+    // Sicredi (748): ACCTID = cooperativa/agência (4) + zeros + conta (6, com o dígito verificador); ex.: 26040000000351555 -> 2604 e 35155-5
+    if (code === "748" && !branch && /^\d{17}$/.test(number)) { const c6 = number.slice(-6); branch = number.slice(0, 4); number = c6.slice(0, 5) + "-" + c6.slice(5); }
+    // BTG Pactual (208): a agência é sempre 50 e o OFX nem sempre informa
+    if (code === "208" && !branch) branch = "50";
     // Santander (033): ACCTID = agência (4 dígitos) + conta (9 dígitos, com o dígito verificador)
     if (code === "033" && !branch && /^\d{13}$/.test(number)) { branch = number.slice(0, 4); number = number.slice(4); }
     if (res.ledger && res.items.length) {

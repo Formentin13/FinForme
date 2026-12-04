@@ -1,5 +1,16 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.15.4
+- Itaú (341): o OFX traz agência e conta coladas (ex.: 6448662996). O app separa em Agência 6448 e Conta 66299-6
+  (confirmado com a agência da F&M Pneus nos dois arquivos do Itaú).
+- Caixa (104): o OFX não traz a agência (nem dá para deduzi-la do número da conta). Informe a agência uma vez ao criar a
+  conta; nas próximas importações o app reconhece a conta e mantém a agência.
+v1.15.3
+- Revisão dos modelos de OFX (69 arquivos diferentes de 10 bancos): o código do banco com zero à esquerda (0341, 0104) agora
+  é reconhecido (Itaú, Caixa) e passa a dar nome à conta.
+- Sicredi: o ACCTID (ex.: 26040000000351555) é separado em Agência 2604 e Conta 35155-5 (confere com o PDF).
+- BTG Pactual: quando o OFX não traz a agência, usa 50 (agência única do banco).
+- Pendente (o OFX não traz a agência e não há como separar com segurança): Banco do Brasil (algumas exportações), Itaú e Caixa.
 v1.15.2
 - OFX do Santander (banco 033): o arquivo traz agência e conta coladas (ex.: 3339130050140). O app separa em Agência 3339
   e Conta 130050140 e sugere o saldo inicial pelo extrato (confere com o PDF).
