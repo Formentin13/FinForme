@@ -1,5 +1,5 @@
 /* FinForme — Controle financeiro do cliente */
-const VERSION = "1.13.0";
+const VERSION = "1.14.0";
 const { useState, useEffect, useMemo, useRef } = React;
 const html = htm.bind(React.createElement);
 const I = {};
@@ -158,6 +158,11 @@ function dueInfo(t) {
   if (d <= 7) return { tone: "gold", label: `Vence em ${d} dia${d === 1 ? "" : "s"}`, d };
   return { tone: "", label: `Vence ${brDate(t.date).slice(0, 5)}`, d };
 }
+// identificação do cliente: obrigatória para gerar backup (nome + CPF/CNPJ com 11 ou 14 dígitos)
+const clientDigits = (c) => String((c && c.doc) || "").replace(/\D/g, "");
+const clientIdOk = (c) => !!(c && String(c.name || "").trim().length >= 2 && [11, 14].includes(clientDigits(c).length));
+const slugName = (n) => String(n || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "cliente";
+const backupName = (c) => `finforme-backup-${slugName(c.name)}-${clientDigits(c).slice(-4)}-${todayStr()}.json`;
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type: type || "text/plain;charset=utf-8" }));
   const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click();
@@ -703,6 +708,7 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth, installEvt, onInstall
   const [txt, setTxt] = useState("");
   const [msg, setMsg] = useState("");
   const [rule, setRule] = useState({ kw: "", category: "fornecedores" });
+  const idOk = clientIdOk(s.client);
   const exportCsv = () => {
     const rows = [["Data", "Descrição", "Valor", "Forma", "Conta", "Categoria", "NF/Documento", "Observação", "Conferido", "Situação", "Tipo de conta"]];
     [...s.tx].sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((t) => rows.push([brDate(t.date), t.desc, String(t.value).replace(".", ","), METHODS[t.method] + (t.chequeNo ? " nº " + t.chequeNo : ""), (s.banks.find((b) => b.id === t.bankId) || {}).name || "", catLabel(t.category), t.nf, t.note, (!needsCheck(t) || t.checked) ? "Sim" : "Não", isDone(t) ? (t.value >= 0 ? "Recebido" : "Pago") : (t.value >= 0 ? "A receber" : "A pagar"), t.kind === "fixa" ? "Fixa" : t.kind === "variavel" ? "Variável" : "Única"]));
@@ -728,14 +734,15 @@ function Ajustes({ s, setS, monthKey, restore, clearMonth, installEvt, onInstall
     <${InstallCard} installEvt=${installEvt} onInstall=${onInstall} />
     <${Card}><h3 style=${sectionTitle}>Backup e exportação</h3>
       <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
-        <${Btn} onClick=${() => download(`finforme-backup-${todayStr()}.json`, JSON.stringify(s), "application/json")}><${I.Download} size=${17} /> Baixar backup<//>
+        <${Btn} disabled=${!idOk} onClick=${() => download(backupName(s.client), JSON.stringify({ ...s, _backup: { app: "FinForme", version: VERSION, date: new Date().toISOString(), clientName: s.client.name.trim(), clientDoc: clientDigits(s.client) } }), "application/json")}><${I.Download} size=${17} /> Baixar backup<//>
         <${Btn} ghost onClick=${exportCsv}>Exportar CSV (Excel)<//></div>
+      ${!idOk && html`<div style=${{ background: "#FDECE9", border: "1px solid #F2B6AC", color: C.alerta, borderRadius: 12, padding: "10px 12px", fontSize: 13.5, marginBottom: 12 }}>Para baixar o backup, preencha <b>Nome</b> e <b>CPF / CNPJ</b> do cliente no cartão <b>Cliente</b> (acima). Assim cada backup fica identificado e não se mistura com o de outro cliente.</div>`}
       <div style=${{ marginBottom: 12 }}>
         <div style=${{ fontSize: 13, fontWeight: 600, color: C.textSec, marginBottom: 6 }}>Restaurar backup (arquivo)</div>
-        <${FileButton} accept=".json,application/json" onFile=${async (f) => { setMsg(restore(await f.text()) ? "Backup restaurado." : "Arquivo de backup inválido."); }}>Escolher arquivo<//>
+        <${FileButton} accept=".json,application/json" onFile=${async (f) => { restore(await f.text(), setMsg); }}>Escolher arquivo<//>
       </div>
       <${Field} label="…ou cole o texto do backup"><textarea style=${{ ...inputStyle, minHeight: 70 }} value=${txt} onInput=${(e) => setTxt(e.target.value)} /><//>
-      <${Btn} ghost onClick=${() => setMsg(restore(txt) ? "Backup restaurado." : "Não foi possível ler este backup.")}><${I.Upload} size=${17} /> Restaurar do texto<//>
+      <${Btn} ghost onClick=${() => restore(txt, setMsg)}><${I.Upload} size=${17} /> Restaurar do texto<//>
       ${msg && html`<div style=${{ marginTop: 10, fontSize: 14, color: C.teal }}>${msg}</div>`}<//>
     <div style=${{ textAlign: "center", fontSize: 12.5, color: C.textSec, margin: "4px 0 14px" }}>FinForme v${VERSION}</div>
     <${Card}><h3 style=${sectionTitle}>Limpar</h3><${Btn} ghost style=${{ color: C.alerta, borderColor: C.alerta }} onClick=${clearMonth}><${I.AlertTriangle} size=${16} /> Apagar lançamentos de ${monthLabel(monthKey)}<//><//>
@@ -822,7 +829,18 @@ function App() {
   const addTx = (method) => setModal({ tx: { method, category: "" } });
   const editTx = (t) => setModal({ tx: t });
   const openImport = (m) => setModal({ imp: m || "banco" });
-  const restore = (json) => { try { const o = JSON.parse(json); if (!Array.isArray(o.tx) || !o.card) throw 0; setS(migrate(o)); return true; } catch { return false; } };
+  const restore = (json, say) => {
+    let o; try { o = JSON.parse(json); if (!Array.isArray(o.tx) || !o.card) throw 0; } catch { say("Arquivo de backup inválido."); return; }
+    const bc = o.client || {}, cur = s.client || {};
+    const bName = String(bc.name || "").trim(), bDoc = clientDigits(bc), cDoc = clientDigits(cur), cName = String(cur.name || "").trim();
+    const hasCur = s.tx.length > 0 || cName || cDoc;
+    const other = hasCur && ((bDoc && cDoc && bDoc !== cDoc) || (bDoc && !cDoc && cName) || (!bDoc && !!cDoc));
+    const lines = [`Este backup é de: ${bName || "(sem nome)"}${bDoc ? " — " + bDoc : ""}${o._backup && o._backup.date ? " (gerado em " + o._backup.date.slice(0, 10).split("-").reverse().join("/") + ")" : ""}.`,
+      hasCur ? `Os dados atuais deste aparelho (${cName || "sem nome"}${cDoc ? " — " + cDoc : ""}, ${s.tx.length} lançamentos) serão SUBSTITUÍDOS e não dá para desfazer.` : "Nenhum dado será perdido neste aparelho."];
+    if (other) lines.unshift("⚠ ATENÇÃO: este backup parece ser de OUTRO cliente.");
+    if (!bName && !bDoc) lines.push("Este backup não tem a identificação do cliente.");
+    setConfirmBox({ label: other ? "Substituir mesmo assim" : "Restaurar", text: lines.join("\n"), yes: () => { delete o._backup; setS(migrate(o)); setConfirmBox(null); say("Backup restaurado."); } });
+  };
   const clearMonth = () => setConfirmBox({ text: `Apagar TODOS os lançamentos de ${monthLabel(monthKey)}? Não dá para desfazer.`, yes: () => { setS((p) => ({ ...p, tx: p.tx.filter((t) => effMonth(t, p.card) !== monthKey) })); setConfirmBox(null); } });
 
   const TABS = [["visao", "Visão Geral", I.LayoutDashboard], ["banco", "Bancos", I.Landmark], ["dinheiro", "Dinheiro", I.Banknote], ["pix", "PIX", I.Pix], ["cheque", "Cheques", I.Cheque], ["cartao", "Cartão", I.CreditCard], ["ajustes", "Ajustes", I.Settings]];
@@ -863,7 +881,7 @@ function App() {
       <button onClick=${() => { try { sessionStorage.setItem("mm-update-later", newVer); } catch (e) {} setNewVer(null); }} style=${{ background: "transparent", color: "#fff", border: "1.5px solid rgba(255,255,255,0.5)", borderRadius: 12, padding: "9px 12px", fontWeight: 600, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Depois</button>
       <button onClick=${applyUpdate} style=${{ background: "#fff", color: "#0A2A6B", border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, cursor: "pointer", fontSize: 13.5, fontFamily: "inherit" }}>Atualizar</button>
     </div>`}
-    ${confirmBox && html`<${Modal} title="Confirmar" onClose=${() => setConfirmBox(null)}><p style=${{ marginTop: 0 }}>${confirmBox.text}</p><div style=${{ display: "flex", gap: 10 }}><${Btn} full onClick=${confirmBox.yes} style=${{ background: C.alerta, color: "#fff" }}>Apagar<//><${Btn} ghost onClick=${() => setConfirmBox(null)}>Cancelar<//></div><//>`}
+    ${confirmBox && html`<${Modal} title="Confirmar" onClose=${() => setConfirmBox(null)}><p style=${{ marginTop: 0, whiteSpace: "pre-line" }}>${confirmBox.text}</p><div style=${{ display: "flex", gap: 10 }}><${Btn} full onClick=${confirmBox.yes} style=${{ background: C.alerta, color: "#fff" }}>${confirmBox.label || "Apagar"}<//><${Btn} ghost onClick=${() => setConfirmBox(null)}>Cancelar<//></div><//>`}
   </div>`;
 }
 ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));

@@ -1,5 +1,13 @@
 ﻿FINFORME - HISTÓRICO DE VERSÕES
 
+v1.14.0
+- Backup identificado: o botão "Baixar backup" só funciona com Nome e CPF/CNPJ (11 ou 14 dígitos) preenchidos no cartão
+  Cliente; sem isso aparece um aviso explicando o motivo.
+- O arquivo agora leva o nome do cliente: finforme-backup-NOME-DO-CLIENTE-ULTIMOS4DOCUMENTO-AAAA-MM-DD.json, e guarda
+  dentro a identificação, a versão e a data do backup.
+- Ao restaurar um backup, o app mostra de quem é o backup, quem será substituído e quantos lançamentos, e pede
+  confirmação. Se o backup parece ser de OUTRO cliente (CPF/CNPJ diferente), mostra um alerta em destaque.
+  Antes de confirmar nada é alterado.
 v1.13.0
 - Instalar o app: novo cartão "Instalar no celular / computador" em Ajustes, com o botão Instalar (Chrome/Edge no
   computador e Chrome no Android), instruções para Android, computador e iPhone, e o "Diagnóstico de instalação".

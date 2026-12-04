@@ -1,6 +1,6 @@
 // Cache de apoio para uso sem internet. Sempre tenta a rede primeiro e REVALIDA os arquivos (cache: "no-cache"),
 // para que a versão nova publicada chegue logo ao aplicativo instalado.
-const CACHE = "finforme-v1.13.0";
+const CACHE = "finforme-v1.14.0";
 const FILES = ["./", "./index.html", "./app.js", "./engine.js", "./parsers.js", "./icons.js", "./manifest.json",
   "./lib/react.js", "./lib/react-dom.js", "./lib/htm.js", "./lib/pdf.js", "./lib/pdf.worker.js",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/logo-icon.png", "./icons/logo.png"];
